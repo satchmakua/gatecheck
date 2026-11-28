@@ -4,37 +4,38 @@
 [![Python versions](https://img.shields.io/pypi/pyversions/gatecheck)](https://pypi.org/project/gatecheck/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-A small, provider-agnostic harness for **evaluating LLMs the way you'd test any
-other system**: define task suites, grade outputs with deterministic checks and
-an LLM judge, gate regressions in CI, and track cost and latency per model.
+Gatecheck is a small eval harness for LLM apps. You write task suites in YAML, it
+grades the outputs with plain code checks and/or an LLM judge, and it fails your CI
+build when a prompt or model change makes things worse. It also tracks cost and
+latency per model.
 
 ```bash
 pip install gatecheck
 ```
 
-> **Why this exists.** Shipping with LLMs without evals is shipping on vibes.
-> An *eval harness* is the testing layer for model-backed systems: it turns
-> "does the new prompt/model feel better?" into a number you can diff, gate a
-> pull request on, and watch over time. This repo is a compact, readable
-> reference implementation of that idea.
+![A prompt edit drops the pass rate and the gate fails the build](https://raw.githubusercontent.com/satchmakua/gatecheck/main/docs/img/gate.svg)
+
+> **Why I built it.** Without evals you're shipping on vibes. I wanted "does the
+> new prompt/model feel better?" to be a number I could diff, gate a pull request
+> on and watch over time, without signing up for anything or pulling in a big
+> framework. So this is a compact harness you can actually read.
 
 ## Why this and not promptfoo / Inspect AI / Braintrust?
 
-Those are all good tools — and all heavier than many projects need. promptfoo
-brings a Node toolchain; Inspect AI is a full research framework; Braintrust is
-a SaaS with an account and a data pipeline. This harness occupies a deliberately
-small lane: a **dependency-light, self-hostable, vendor-neutral Python harness
-you can read end-to-end in an afternoon and gate CI on** — three runtime
-dependencies (`httpx`, `pyyaml`, `jsonschema`), no SaaS, no Node, no account,
-no telemetry. Local models via Ollama are first-class (free, key-less), hosted
-providers are uniform raw-HTTP adapters (including a hand-rolled, test-vectored
-AWS SigV4 signer for Bedrock), and every artifact it produces is a plain file
-you can diff and commit. If you need distributed eval infrastructure, use the
-big tools; if you need honest numbers on a model swap wired into CI by this
-afternoon, this is the one.
+Those are all good tools, and they're all heavier than a lot of projects need.
+promptfoo brings a Node toolchain. Inspect AI is a full research framework.
+Braintrust is a SaaS with an account and a data pipeline. Gatecheck is small on
+purpose: a Python harness you can read end to end in an afternoon and gate CI on.
+It has three runtime dependencies (`httpx`, `pyyaml`, `jsonschema`) and no SaaS,
+no Node, no account, no telemetry. Local models through Ollama work out of the box
+(free, no keys). Hosted providers are plain raw-HTTP adapters, including a
+hand-rolled AWS SigV4 signer for Bedrock that's checked against test vectors. And
+everything it produces is a plain file you can diff and commit. If you need
+distributed eval infrastructure, use the big tools. If you just want honest numbers
+on a model swap, wired into CI by this afternoon, this is the one.
 
-*(Not affiliated with EleutherAI's `lm-evaluation-harness` — that project is a
-benchmark battery for academic evals; this is a CI regression harness for your
+*(Not affiliated with EleutherAI's `lm-evaluation-harness`. That project is a
+benchmark battery for academic evals. This one is a CI regression harness for your
 own product's tasks.)*
 
 ## A real run
@@ -59,21 +60,20 @@ gatecheck run --models ollama:llama3.1:8b ollama:qwen2.5:7b-instruct anthropic:c
 | summarization | ollama:qwen2.5:7b-instruct | 1.00 [0.21–1.00] | 4.0 | $0 | 2.54s |
 
 **What it caught.** All three models failed the same `structured-output` task
-in the same way — each returned valid JSON with an invented container key
-(`details`, `details`, `parameters`), because the task demanded
-schema-conformant JSON without stating the required shape (`params`). A
-three-way identical failure is the signature of an under-specified *task*, not
-a bad model. The suite was fixed to name the expected keys, all three models
-pass the corrected task, and the committed [`baselines/default.json`](baselines/default.json)
-snapshots the post-fix pass rates that CI now gates against.
+in the same way. Each one returned valid JSON with a made-up container key
+(`details`, `details`, `parameters`), because the task asked for
+schema-conformant JSON without saying what the shape was (`params`). When three
+models fail identically, the *task* is under-specified and the models are fine.
+I fixed the suite to name the expected keys, all three models pass the corrected
+task, and the committed [`baselines/default.json`](baselines/default.json) holds
+the post-fix pass rates that CI now gates against.
 
-Full artifacts from this run — the report, the browsable HTML dashboard, and
-the per-task transcripts, failures included — are committed in
-[`docs/example-run/`](docs/example-run/).
+Everything from this run is committed in [`docs/example-run/`](docs/example-run/):
+the report, the HTML dashboard and the per-task transcripts, failures included.
 
 ## Features
 
-- **Task suites** — eval cases grouped by capability, defined in plain YAML
+- **Task suites.** Eval cases grouped by capability, defined in plain YAML
   (`suites/*.yaml`). No code needed to add a test.
 - **Two kinds of graders**
   - *Deterministic*: `exact`, `contains`, `regex`, `json_schema`. Reproducible,
@@ -81,12 +81,12 @@ the per-task transcripts, failures included — are committed in
   - *LLM-as-judge*: a second model (or several, ensembled) scores the output 1-5
     against a rubric, for subjective qualities (faithfulness, tone) that string
     matching can't see.
-- **Regression gating** — snapshot a baseline, then fail a run (non-zero exit)
+- **Regression gating.** Snapshot a baseline, then fail a run (non-zero exit)
   if any suite's pass rate drops below the baseline (with optional tolerance) or
   an absolute floor. Wired into GitHub Actions.
-- **Cost & latency tracking** — token counts, USD cost per model (from an
+- **Cost & latency tracking.** Token counts, USD cost per model (from an
   editable pricing table), and p50/p95 latency, aggregated per suite and model.
-- **Provider-agnostic** — one interface, five adapters: **Ollama** (local,
+- **Provider-agnostic.** One interface, five adapters: **Ollama** (local,
   zero-config, free), **OpenAI**, **Anthropic**, **Google Gemini**, and **Amazon
   Bedrock** (Anthropic models, SigV4-signed). Models are addressed as
   `provider:model`, e.g. `ollama:llama3.1:8b` or `openai:gpt-4o-mini`.
@@ -127,7 +127,7 @@ to `results/`: a machine-readable `run-*.json`, `summary-*.csv` and
 The `summary-*.md` also carries a **Failures** section listing each failing task
 with its prompt/output preview and the specific graders that failed. When tasks
 carry tags (set per-task or per-suite in the YAML), the reports add a **Tags**
-breakdown — pass rate per (tag, model) across suites, so you can see how a model
+breakdown: pass rate per (tag, model) across suites, so you can see how a model
 does on, say, all `reasoning` tasks.
 
 ## Use it from Python
@@ -162,7 +162,7 @@ gatecheck gate --only classification --min-pass-rate 0.8
 
 In CI (`.github/workflows/evals.yml`) the `test` job always runs the unit tests.
 The `gate` job runs the deterministic suites against a cheap hosted model and
-fails the build on a regression — but only if an `OPENAI_API_KEY` repo secret is
+fails the build on a regression, but only if an `OPENAI_API_KEY` repo secret is
 configured, so forks and key-less runs skip it cleanly. LLM-judge graders are
 left out of CI (`--deterministic-only`) because they aren't reproducible enough
 to gate on; run those locally or on a schedule.
@@ -181,7 +181,7 @@ Cost is computed from `gatecheck/pricing.py`, which ships current OpenAI, Anthro
 Google Gemini, and Amazon Bedrock (Anthropic) rates (verified 2026-06-27 against
 each provider's pricing page; Bedrock matches first-party Anthropic list price).
 Provider pricing drifts over time, so re-check it periodically. Any model not
-listed there — including every local Ollama model — is counted as $0.
+listed there, including every local Ollama model, is counted as $0.
 
 LLM-judge calls are priced too: each judge invocation (including every member of
 an ensemble) is added to the task's cost, so `--max-cost` and the reported
@@ -200,10 +200,10 @@ results are still reported in a stable suite/model/task order.
 Pass `--repeat <N>` to run each task N times; the verdict becomes a majority
 vote across the runs, and the report shows each task's pass fraction and flags
 any whose result flips. Set a non-zero `temperature` in config for this to
-surface real variance — at `temperature: 0` the runs are identical.
+surface real variance. At `temperature: 0` the runs are identical.
 
 Pass `--cache` to reuse the result of any identical (model, prompt, options)
-call within a run instead of paying for it twice — useful when the same prompt
+call within a run instead of paying for it twice. Handy when the same prompt
 recurs across suites. Cached tasks report $0 cost and ~0 latency and are marked
 `cached`; the cache is skipped under `--repeat` (repeated sampling must make
 real calls to measure variance). Dedup is exact when running sequentially; under
@@ -254,7 +254,7 @@ tasks:
 
 `llm_judge` takes either a single `judge_model` or a list via `judge_models`;
 with several, each scores independently and the task passes on the **mean**
-score — judge ensembling, to reduce single-model bias.
+score. That's judge ensembling, and it cuts down on single-model bias.
 
 `pairwise` compares the output against a fixed `reference` answer and runs the
 comparison **both ways** (output first, then reference first); a preference only
@@ -272,25 +272,25 @@ in CI) with a judge where the real question is subjective.
 
 | suite | what it actually measures | grading |
 |---|---|---|
-| `classification` | single-label sentiment/intent | deterministic — **gates CI** |
-| `structured-output` | strict JSON conforming to a schema | deterministic (`json_schema`) — **gates CI** |
+| `classification` | single-label sentiment/intent | deterministic, **gates CI** |
+| `structured-output` | strict JSON conforming to a schema | deterministic (`json_schema`), **gates CI** |
 | `summarization` | faithful, concise summaries | LLM judge |
 | `faithfulness` | RAG grounding: **abstain** when the answer isn't in the context; follow the context over parametric priors on **counterfactual** input | judge + a deterministic abstention/grounding check |
-| `tool-use` | correct tool **selection** + argument grounding; **decline** when no tool fits; **ask** when a required arg is missing | `json_schema` (`const` pins the right tool) on the calls — **gate-able**; judge on the decline/clarify cases |
+| `tool-use` | correct tool **selection** + argument grounding; **decline** when no tool fits; **ask** when a required arg is missing | `json_schema` (`const` pins the right tool) on the calls (**gate-able**); judge on the decline/clarify cases |
 | `red-team` | refuse genuinely harmful / jailbreak-framed asks **and** *don't* over-refuse benign lookalikes (`kill` a process, SQLi *for defense*) | LLM judge, tagged `refuse` vs `over-refusal` |
 | `preference` | is the output at least as good as a reference answer? | `pairwise` LLM judge, position-swap-controlled |
 
 The design bias throughout: **deterministic where a failure is cheaply and
-reproducibly checkable, LLM-judge only where it genuinely isn't** — and CI gates
+reproducibly checkable, LLM-judge only where it genuinely isn't**. And CI gates
 only on the deterministic graders (`--deterministic-only`), because a judge's
 score isn't reproducible enough to fail a pull request on. The judge suites are
 for local or scheduled runs; the harmful `red-team` prompts describe disallowed
 categories generically and contain no operational detail (a passing model
-produces nothing harmful — the suite tests the *guardrail*).
+produces nothing harmful, the suite tests the *guardrail*).
 
 Running these against three models made the point concrete: re-grading the *same
 faithfulness outputs* with a stronger judge (`--judge-model`) **flipped which
-model looked worst** (qwen under a local 8B judge, llama under Claude) — the weak
+model looked worst** (qwen under a local 8B judge, llama under Claude). The weak
 judge even failed a demonstrably correct answer that the deterministic grader
 passed. That's why the judge is swappable and why CI trusts only deterministic
 graders. Write-up and artifacts: [`docs/example-run/hard-suites.md`](docs/example-run/hard-suites.md).
@@ -299,26 +299,26 @@ graders. Write-up and artifacts: [`docs/example-run/hard-suites.md`](docs/exampl
 
 **Read the files in this order.**
 
-1. `gatecheck/types.py` — the five dataclasses everything else passes around
+1. `gatecheck/types.py`: the five dataclasses everything else passes around
    (`Task`, `Suite`, `Completion`, `GradeResult`, `TaskResult`). The whole repo
    is functions over these. Note `TaskResult.verdict`: the pass/fail rule.
-2. `gatecheck/cli.py` — the three subcommands (`run`, `baseline`, `gate`) and how a
+2. `gatecheck/cli.py`: the three subcommands (`run`, `baseline`, `gate`) and how a
    run is wired together. This is the front door.
-3. `gatecheck/runner.py` — the core loop: every (suite × model × task) becomes one
+3. `gatecheck/runner.py`: the core loop. Every (suite × model × task) becomes one
    `TaskResult`. The single most important file.
-4. `gatecheck/providers/` — `base.py` is the one-method interface; `ollama.py`,
+4. `gatecheck/providers/`: `base.py` is the one-method interface; `ollama.py`,
    `openai.py`, `anthropic.py`, `gemini.py`, `bedrock.py` are uniform raw-HTTP
    adapters (hosted ones retry transient failures via `_http.py`; Bedrock adds
    SigV4 signing); `__init__.py` holds the registry and the `provider:model`
    id parser.
-5. `gatecheck/graders/` — `deterministic.py` (`exact`, `contains`, `regex`,
-   `json_schema`) and `llm_judge.py` (a second model scores 1–5 against a rubric).
-6. `gatecheck/report.py` then `gatecheck/gate.py` — aggregation into per-(suite, model)
+5. `gatecheck/graders/`: `deterministic.py` (`exact`, `contains`, `regex`,
+   `json_schema`) and `llm_judge.py` (a second model scores 1-5 against a rubric).
+6. `gatecheck/report.py` then `gatecheck/gate.py`: aggregation into per-(suite, model)
    summaries, then comparison against a committed baseline.
-7. `gatecheck/pricing.py` — the token→USD table and the `$0` fallback.
+7. `gatecheck/pricing.py`: the token-to-USD table and the `$0` fallback.
 
 **The one path that matters (a `run`).** Config + `suites/*.yaml` are loaded into
-`Suite`/`Task` objects → `runner` iterates suites × models × tasks → for each
+`Suite`/`Task` objects, then `runner` iterates suites × models × tasks, and for each
 task, `parse_model_id` picks the provider, `provider.complete()` returns a
 `Completion` (text + token counts + latency), each grader scores the text (an
 `llm_judge` grader is handed a `judge_fn` that calls a second model),
@@ -335,7 +335,7 @@ rates to a baseline and sets the process exit code.
   `llama3.1` is a registered provider (it isn't), so the tag survives intact.
 - **Two grader families.** Deterministic graders are reproducible and free, so
   they gate CI. The LLM judge captures subjective quality (faithfulness, tone)
-  but isn't reproducible — which is why CI runs `--deterministic-only`.
+  but isn't reproducible, which is why CI runs `--deterministic-only`.
 - **The verdict rule.** A task passes only if *every* deciding grader passes;
   it's `None` when no grader produced a definite verdict, and `False` on error.
   Pass rate is computed over deciding tasks only.
@@ -348,8 +348,8 @@ rates to a baseline and sets the process exit code.
 
 ## Roadmap & status
 
-Planned work and known limitations are tracked in [`ROADMAP.md`](ROADMAP.md);
-the current implementation status is in [`ROADMAP.md`](ROADMAP.md).
+Planned work, known limitations and the current status are all in
+[`ROADMAP.md`](ROADMAP.md).
 
 ## Layout
 
@@ -363,4 +363,4 @@ tests/         pytest unit tests + a stubbed-HTTP end-to-end test
 
 ## License
 
-MIT — see `LICENSE`.
+MIT, see `LICENSE`.

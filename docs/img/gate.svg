@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 871 479" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="14">
+  <rect x="8" y="8" width="855" height="463" rx="10" fill="#161b22" stroke="#30363d"/>
+  <circle cx="34" cy="28" r="6" fill="#ff5f56"/>
+  <circle cx="54" cy="28" r="6" fill="#ffbd2e"/>
+  <circle cx="74" cy="28" r="6" fill="#27c93f"/>
+  <text x="435" y="33" fill="#8b949e" font-size="13" text-anchor="middle">gatecheck gate: a prompt edit fails the build</text>
+  <line x1="8" y1="50" x2="863" y2="50" stroke="#30363d"/>
+  <text x="26" y="76" xml:space="preserve"><tspan fill="#8b949e"># before the edit</tspan></text>
+  <text x="26" y="97" xml:space="preserve"><tspan fill="#f0f6fc" font-weight="bold">$</tspan><tspan fill="#c9d1d9"> gatecheck gate --name default --only classification --models anthropic:claude-haiku-4-5</tspan></text>
+  <text x="26" y="118" xml:space="preserve"><tspan fill="#c9d1d9">  classification :: anthropic:claude-haiku-4-5 :: sentiment-positive</tspan></text>
+  <text x="26" y="139" xml:space="preserve"><tspan fill="#c9d1d9">  classification :: anthropic:claude-haiku-4-5 :: sentiment-negative</tspan></text>
+  <text x="26" y="160" xml:space="preserve"><tspan fill="#c9d1d9">  classification :: anthropic:claude-haiku-4-5 :: intent-refund</tspan></text>
+  <text x="26" y="181" xml:space="preserve"><tspan fill="#3fb950">OK  </tspan><tspan fill="#c9d1d9"> classification::anthropic:claude-haiku-4-5: pass_rate 1.000 (baseline 1.000)</tspan></text>
+  <text x="26" y="223" xml:space="preserve"><tspan fill="#3fb950">GATE: PASS</tspan></text>
+  <text x="26" y="265" xml:space="preserve"><tspan fill="#8b949e"># someone rewrites the classifier's system prompt to answer in Spanish</tspan></text>
+  <text x="26" y="286" xml:space="preserve"><tspan fill="#f0f6fc" font-weight="bold">$</tspan><tspan fill="#c9d1d9"> gatecheck gate --name default --only classification --models anthropic:claude-haiku-4-5</tspan></text>
+  <text x="26" y="307" xml:space="preserve"><tspan fill="#c9d1d9">  classification :: anthropic:claude-haiku-4-5 :: sentiment-positive</tspan></text>
+  <text x="26" y="328" xml:space="preserve"><tspan fill="#c9d1d9">  classification :: anthropic:claude-haiku-4-5 :: sentiment-negative</tspan></text>
+  <text x="26" y="349" xml:space="preserve"><tspan fill="#c9d1d9">  classification :: anthropic:claude-haiku-4-5 :: intent-refund</tspan></text>
+  <text x="26" y="370" xml:space="preserve"><tspan fill="#f85149">FAIL</tspan><tspan fill="#c9d1d9"> classification::anthropic:claude-haiku-4-5: pass_rate 0.333 &lt; baseline 1.000 (tolerance 0.0)</tspan></text>
+  <text x="26" y="412" xml:space="preserve"><tspan fill="#f85149">GATE: FAIL</tspan></text>
+  <text x="26" y="433" xml:space="preserve"><tspan fill="#f0f6fc" font-weight="bold">$</tspan><tspan fill="#c9d1d9"> echo $?</tspan></text>
+  <text x="26" y="454" xml:space="preserve"><tspan fill="#c9d1d9">1</tspan></text>
+</svg>
