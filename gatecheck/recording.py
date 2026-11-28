@@ -125,6 +125,15 @@ def _active(recording):
         _current = None
 
 
+def _discard(store, workdir):
+    """Close the working store and remove it. The bundle, if one was written, is the record."""
+    db = getattr(store, "db", None)
+    if db is not None:
+        with contextlib.suppress(Exception):
+            db.close()  # an open SQLite file can't be deleted on Windows
+    shutil.rmtree(workdir, ignore_errors=True)
+
+
 @contextlib.contextmanager
 def record(path, label="gatecheck"):
     """Record every httpx call made in the block; write the bundle to `path` afterwards.
@@ -138,16 +147,15 @@ def record(path, label="gatecheck"):
 
     path = Path(path)
     workdir = tempfile.mkdtemp(prefix="gatecheck-record-")
+    store = LocalStore(Path(workdir) / "store")
     try:
-        store = LocalStore(Path(workdir) / "store")
         with kinescope.record(label, store=store, capture=["httpx"]) as session:
             with _active(Recording(session, "record")) as recording:
                 yield recording
         path.parent.mkdir(parents=True, exist_ok=True)
         kinescope.export_bundle(session.run_id, path, store)
-        store.db.close()
     finally:
-        shutil.rmtree(workdir, ignore_errors=True)
+        _discard(store, workdir)
 
 
 @contextlib.contextmanager
@@ -157,12 +165,11 @@ def replay(path):
     from kinescope.store.local import LocalStore
 
     workdir = tempfile.mkdtemp(prefix="gatecheck-replay-")
+    store = LocalStore(Path(workdir) / "store")
     try:
-        store = LocalStore(Path(workdir) / "store")
         run_id = kinescope.import_bundle(Path(path), store)
         with kinescope.replay(run_id, store=store) as session:
             with _active(Recording(session, "replay")) as recording:
                 yield recording
-        store.db.close()
     finally:
-        shutil.rmtree(workdir, ignore_errors=True)
+        _discard(store, workdir)

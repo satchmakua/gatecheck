@@ -4,6 +4,7 @@ import json
 import statistics
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
+from . import recording
 from .cache import DiskCache
 from .graders import is_deterministic, run_grader
 from .pricing import cost_usd
@@ -30,6 +31,11 @@ def _judge_model_ids(spec, fallback):
     """Judge model id(s) for an llm_judge spec: `judge_models` list, a single
     `judge_model`, or the task's own model as a fallback. Always a list."""
     models = spec.get("judge_models") or spec.get("judge_model") or fallback
+    if not models:
+        raise ValueError(
+            "an llm_judge grader needs judge_model (or --judge-model) when the target is a "
+            "python: function, which can't judge its own output"
+        )
     return [models] if isinstance(models, str) else list(models)
 
 
@@ -90,7 +96,9 @@ def run_task(suite, task, model_id, default_provider, options,
                 continue
             judge_fns = None
             if spec.get("type") in ("llm_judge", "pairwise"):
-                ids = judge_override or _judge_model_ids(spec, model_id)
+                # The judge defaults to the model under test, unless that is a function.
+                fallback = None if prov_name == "python" else model_id
+                ids = judge_override or _judge_model_ids(spec, fallback)
                 judge_fns = [_make_judge_fn(jid, default_provider, judge_costs.append)
                              for jid in ids]
             grades.append(run_grader(spec, comp.text, judge_fns=judge_fns,
@@ -202,6 +210,9 @@ def run_suites(suites, config, cli_models=None, deterministic_only=False,
     or the model changes the key and forces a real call; editing a grader does
     not (grading re-runs on the cached output).
 
+    While a run is being recorded or replayed (`gatecheck.recording`), tasks run one at a
+    time whatever `workers` says, so the recording replays in the same order.
+
     `max_cost` is an optional USD budget. It's a soft cap: no new task is started
     once cumulative spend has reached the budget. With `workers > 1`, up to
     `workers` tasks may already be in flight when the budget trips, so the
@@ -211,6 +222,8 @@ def run_suites(suites, config, cli_models=None, deterministic_only=False,
     options = config.get("model_options", {})
     default_provider = config.get("default_provider", "ollama")
     workers = max(1, workers)
+    if recording.current() is not None:
+        workers = 1  # a recording replays by position, so its calls must keep their order
     if cache_dir:
         cache_store = DiskCache(cache_dir)
     elif cache:

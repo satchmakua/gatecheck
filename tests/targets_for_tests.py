@@ -39,3 +39,27 @@ def ask_model(prompt):
     """An application that makes one model call of its own."""
     CALLS.append(prompt)
     return gatecheck.complete("openai:gpt-4o-mini", "one word", prompt).text
+
+
+ACTIVE = {"now": 0, "max": 0}
+
+
+def slow_ask(prompt):
+    """Like ask_model, but notes how many calls were in flight at once."""
+    import time
+
+    ACTIVE["now"] += 1
+    ACTIVE["max"] = max(ACTIVE["max"], ACTIVE["now"])
+    try:
+        time.sleep(0.02)
+        return gatecheck.complete("openai:gpt-4o-mini", "one word", prompt).text
+    finally:
+        ACTIVE["now"] -= 1
+
+
+def leaky(prompt):
+    """Sends a credential in the request body, where header redaction can't see it."""
+    import os
+
+    secret = os.environ["FAKE_SERVICE_API_KEY"]
+    return gatecheck.complete("openai:gpt-4o-mini", "one word", f"{prompt} {secret}").text

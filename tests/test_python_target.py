@@ -122,3 +122,12 @@ def test_yaml_task_with_input_loads(tmp_path):
     assert json.loads(task.prompt) == task.input
     (r,) = run_suites([suite], CONFIG)
     assert r.verdict is True
+
+
+def test_a_judge_needs_its_own_model_when_the_target_is_a_function():
+    """An llm_judge defaults to the model under test. A function can't judge itself."""
+    task = Task(id="t", prompt="hello",
+                graders=[{"type": "llm_judge", "rubric": "is it loud?", "threshold": 3}])
+    (r,) = _run([task], "python:targets_for_tests:shout")
+    assert r.verdict is False
+    assert "judge_model" in r.error
