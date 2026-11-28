@@ -79,3 +79,43 @@ limitations that motivate it.
   report and HTML dashboard.
 
 *(The "Known limitations" above — partial `seed` forwarding, judge token columns, no live-Bedrock run — remain valid and tracked; folding a live-AWS Bedrock smoke test into CI would close the last one.)*
+
+---
+
+## Real use (added 2026-11-28)
+
+From here on, gatecheck gets put to work on real workloads before it gets new features. A
+milestone in this section is done when three things hold. The tool runs on a real workload
+on a schedule, not in a demo script. Nothing load-bearing is mocked: recorded fixtures are
+fine only when a live run made them and can remake them. And a result from that use is
+published here. It's part of one plan across my tools. Shared plumbing comes first: gatecheck
+on httpx with a public API, `kinescope.patch()`, whole applications as gatecheck targets, and
+probability and command graders. Then Sooth, my forecasting bot, and Countercheck, my
+store-chatbot checker, become the first hosts.
+
+- [ ] **G1 — httpx and a public API.** Replace `requests` in `providers/_http.py` and
+  `providers/ollama.py` with one `httpx.Client`, add `gatecheck.providers.set_client()`, and
+  export a public `gatecheck.complete(model_id, system, user, **opts)`. Release 0.2.0.
+  **Test:** the suite passes; Countercheck runs on 0.2.0 with no `gatecheck.providers`
+  import; a Kinescope-recorded `gatecheck run --only classification` replays offline with
+  zero divergences and a byte-identical report.
+- [ ] **G2 — Applications as targets.** A `python:module.path:function` provider, so a
+  suite can evaluate a whole pipeline (Sooth's forecaster, Countercheck's grader) instead of
+  one model. With `--record`, the target's own model calls are recorded by Kinescope and
+  priced from the recording.
+  **Test:** a suite runs against a three-line Python target and the report counts its cost.
+- [ ] **G3 — `probability` and `command` graders.** `probability` scores a forecast against
+  the outcome with Brier and log score, reports means with bootstrap intervals, and gates
+  on a score regression beyond a tolerance. `command` runs a command on the output and
+  passes on exit 0 (for WyrdBench and C-to-Rust checks).
+  **Test:** both have tests, and Brier matches a hand computation on five cases.
+- [ ] **G4 — Sooth's scoreboard.** Sooth's backtest on resolved Metaculus questions, its
+  combiner gate and its live track record all run through gatecheck.
+  **Test:** Sooth's README reports its score from gatecheck runs.
+- [ ] **G5 — Countercheck's grader and change alerts.** A suite of real labeled store
+  answers gates every change to Countercheck's grader. Its weekly re-runs use
+  `gatecheck gate` as the change alert; per-task change reporting gets added here if the
+  gate can't express it yet.
+  **Test:** a planted change in a stored check is flagged.
+- [ ] **G6 — Real suites in the README.** Replace the 19 bundled tasks as the headline
+  with the Sooth and Countercheck results.
