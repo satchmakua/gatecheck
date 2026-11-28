@@ -7,12 +7,10 @@ recording instead of the network.
 
 import pytest
 
-kinescope = pytest.importorskip("kinescope")
-
-# gatecheck runs tasks on a thread pool. Kinescope's store only accepts writes from worker
-# threads from 0.0.3 on, so older versions can't record a run at all.
-if tuple(int(x) for x in kinescope.__version__.split(".")[:3]) < (0, 0, 3):
-    pytest.skip("recording a threaded run needs kinescope >= 0.0.3", allow_module_level=True)
+# gatecheck runs tasks on a thread pool. Kinescope's store accepts writes from worker threads
+# from 0.0.3 on, so that's the oldest version that can record a run. Kinescope itself needs
+# Python 3.11, so on 3.10 it isn't installed and this module is skipped.
+kinescope = pytest.importorskip("kinescope", minversion="0.0.3")
 
 from gatecheck import runner as runner_mod  # noqa: E402
 from gatecheck import set_client  # noqa: E402
