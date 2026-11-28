@@ -4,6 +4,7 @@ import os
 import time
 
 from ..types import Completion
+from ._claude import accepts_sampling
 from ._http import post_with_retries
 from .base import Provider
 
@@ -40,7 +41,9 @@ class AnthropicProvider(Provider):
         }
         if system:
             body["system"] = system
-        if options and "temperature" in options:
+        # Current Claude models reject temperature, so it's sent only to the
+        # older ones that still accept it.
+        if options and "temperature" in options and accepts_sampling(model):
             body["temperature"] = options["temperature"]
         started = time.time()
         resp = post_with_retries(

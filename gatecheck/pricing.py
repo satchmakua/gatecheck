@@ -1,7 +1,8 @@
 """Token pricing for cost tracking.
 
 Rates are USD per 1,000,000 tokens, as (input, output). The figures below were
-taken from each provider's published pricing and verified on 2026-06-27:
+taken from each provider's published pricing and verified on 2026-06-27 (the
+current Claude models were added on 2026-11-28):
 
   - OpenAI:    https://openai.com/api/pricing/
   - Anthropic: https://platform.claude.com/docs/en/about-claude/models/overview
@@ -17,7 +18,13 @@ PRICING = {
     # OpenAI -- https://openai.com/api/pricing/
     "openai:gpt-4o": (2.50, 10.00),
     "openai:gpt-4o-mini": (0.15, 0.60),
-    # Anthropic -- https://platform.claude.com/docs/en/about-claude/models/overview
+    # Anthropic -- https://platform.claude.com/docs/en/about-claude/pricing
+    "anthropic:claude-fable-5-2": (8.00, 40.00),
+    "anthropic:claude-opus-5-5": (4.00, 20.00),
+    "anthropic:claude-sonnet-5-5": (2.00, 10.00),
+    # (claude-haiku-5-5 rate is the <=100k-token prompt tier; it rises to
+    # 0.50 / 2.50 above that)
+    "anthropic:claude-haiku-5-5": (0.10, 0.50),
     "anthropic:claude-opus-4-8": (5.00, 25.00),
     "anthropic:claude-sonnet-4-6": (3.00, 15.00),
     "anthropic:claude-haiku-4-5": (1.00, 5.00),

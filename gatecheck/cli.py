@@ -39,7 +39,7 @@ def _add_common(ap):
                          "are skipped across runs")
     ap.add_argument("--judge-model", nargs="*",
                     help="override the judge model(s) for all llm_judge graders "
-                         "(e.g. --judge-model anthropic:claude-haiku-4-5)")
+                         "(e.g. --judge-model anthropic:claude-haiku-5-5)")
 
 
 def _text_table(rows):

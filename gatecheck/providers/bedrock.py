@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from urllib.parse import quote, urlparse
 
 from ..types import Completion
+from ._claude import accepts_sampling
 from ._http import post_with_retries
 from .base import Provider
 
@@ -116,7 +117,8 @@ class BedrockProvider(Provider):
         }
         if system:
             body["system"] = system
-        if options and "temperature" in options:
+        # Current Claude models reject temperature (see _claude.py).
+        if options and "temperature" in options and accepts_sampling(model):
             body["temperature"] = options["temperature"]
         # Serialize ONCE and sign/send the exact same bytes -- re-serializing
         # would change the payload hash and invalidate the signature.
