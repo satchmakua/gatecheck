@@ -1,87 +1,137 @@
+import httpx
 import pytest
-import requests
 
 from gatecheck.providers import _http
-from gatecheck.providers._http import post_with_retries
+from gatecheck.providers._http import get_client, post_with_retries, set_client
 
 
-class FakeResp:
-    def __init__(self, status_code=200, headers=None, json_data=None, reason="OK"):
-        self.status_code = status_code
-        self.headers = headers or {}
-        self.reason = reason
-        self._json = json_data or {}
-
-    def json(self):
-        return self._json
-
-    def raise_for_status(self):
-        if self.status_code >= 400:
-            raise requests.HTTPError(f"{self.status_code} {self.reason}", response=self)
+def resp(status=200, headers=None, json_data=None, url="http://x"):
+    return httpx.Response(status, headers=headers or {}, json=json_data or {},
+                          request=httpx.Request("POST", url))
 
 
-def _patch_post(monkeypatch, items):
-    """Make requests.post yield each entry of `items` (a FakeResp or an Exception)."""
-    calls = {"n": 0}
-    seq = list(items)
+class FakeClient:
+    """Stands in for httpx.Client: `post` yields each queued Response or raises each queued
+    exception, repeating the last item once the queue runs out."""
 
-    def fake_post(url, **kwargs):
-        calls["n"] += 1
-        item = seq[min(calls["n"] - 1, len(seq) - 1)]
+    def __init__(self, items):
+        self.items = list(items)
+        self.calls = []
+
+    def post(self, url, **kwargs):
+        self.calls.append((url, kwargs))
+        item = self.items[min(len(self.calls) - 1, len(self.items) - 1)]
         if isinstance(item, Exception):
             raise item
         return item
 
-    monkeypatch.setattr(_http.requests, "post", fake_post)
-    return calls
+
+@pytest.fixture
+def fake(request):
+    holder = {}
+
+    def install(items):
+        holder["client"] = FakeClient(items)
+        set_client(holder["client"])
+        return holder["client"]
+
+    yield install
+    set_client(None)
 
 
-def test_returns_on_first_success(monkeypatch):
-    calls = _patch_post(monkeypatch, [FakeResp(200, json_data={"ok": 1})])
-    resp = post_with_retries("http://x", sleep=lambda *_: None)
-    assert resp.json() == {"ok": 1}
-    assert calls["n"] == 1
+def test_returns_on_first_success(fake):
+    client = fake([resp(200, json_data={"ok": 1})])
+    r = post_with_retries("http://x", sleep=lambda *_: None)
+    assert r.json() == {"ok": 1}
+    assert len(client.calls) == 1
 
 
-def test_retries_then_succeeds(monkeypatch):
-    calls = _patch_post(monkeypatch, [FakeResp(503, reason="Service Unavailable"),
-                                      FakeResp(200, json_data={"ok": 1})])
-    resp = post_with_retries("http://x", sleep=lambda *_: None)
-    assert resp.status_code == 200
-    assert calls["n"] == 2
+def test_retries_then_succeeds(fake):
+    client = fake([resp(503), resp(200, json_data={"ok": 1})])
+    r = post_with_retries("http://x", sleep=lambda *_: None)
+    assert r.status_code == 200
+    assert len(client.calls) == 2
 
 
-def test_exhausts_retries_and_raises(monkeypatch):
-    calls = _patch_post(monkeypatch, [FakeResp(500, reason="err")])
-    with pytest.raises(requests.HTTPError):
+def test_exhausts_retries_and_raises(fake):
+    client = fake([resp(500)])
+    with pytest.raises(httpx.HTTPStatusError):
         post_with_retries("http://x", max_retries=2, sleep=lambda *_: None)
-    assert calls["n"] == 3  # initial attempt + 2 retries
+    assert len(client.calls) == 3  # initial attempt + 2 retries
 
 
-def test_does_not_retry_client_error(monkeypatch):
-    calls = _patch_post(monkeypatch, [FakeResp(400, reason="Bad Request")])
-    with pytest.raises(requests.HTTPError):
+def test_does_not_retry_client_error(fake):
+    client = fake([resp(400)])
+    with pytest.raises(httpx.HTTPStatusError):
         post_with_retries("http://x", sleep=lambda *_: None)
-    assert calls["n"] == 1  # 4xx is not retried
+    assert len(client.calls) == 1  # 4xx is not retried
 
 
-def test_retries_connection_error(monkeypatch):
-    calls = _patch_post(monkeypatch, [requests.ConnectionError("boom"), FakeResp(200)])
-    resp = post_with_retries("http://x", sleep=lambda *_: None)
-    assert resp.status_code == 200
-    assert calls["n"] == 2
+def test_retries_connection_error(fake):
+    client = fake([httpx.ConnectError("boom"), resp(200)])
+    r = post_with_retries("http://x", sleep=lambda *_: None)
+    assert r.status_code == 200
+    assert len(client.calls) == 2
 
 
-def test_honors_retry_after_header(monkeypatch):
-    _patch_post(monkeypatch, [FakeResp(429, headers={"Retry-After": "2"}), FakeResp(200)])
+def test_retries_timeout(fake):
+    client = fake([httpx.ReadTimeout("slow"), resp(200)])
+    assert post_with_retries("http://x", sleep=lambda *_: None).status_code == 200
+    assert len(client.calls) == 2
+
+
+def test_exhausted_transport_errors_raise_the_last_one(fake):
+    fake([httpx.ConnectError("boom")])
+    with pytest.raises(httpx.ConnectError):
+        post_with_retries("http://x", max_retries=1, sleep=lambda *_: None)
+
+
+def test_honors_retry_after_header(fake):
+    fake([resp(429, headers={"Retry-After": "2"}), resp(200)])
     slept = []
     post_with_retries("http://x", sleep=slept.append)
     assert slept == [2.0]
 
 
-def test_retry_after_is_clamped_to_max_delay(monkeypatch):
+def test_retry_after_is_clamped_to_max_delay(fake):
     # a hostile / huge Retry-After must not hang the worker for an hour
-    _patch_post(monkeypatch, [FakeResp(429, headers={"Retry-After": "3600"}), FakeResp(200)])
+    fake([resp(429, headers={"Retry-After": "3600"}), resp(200)])
     slept = []
     post_with_retries("http://x", max_delay=8.0, sleep=slept.append)
     assert slept == [8.0]  # clamped to max_delay, not 3600
+
+
+def test_kwargs_reach_the_client(fake):
+    client = fake([resp(200)])
+    post_with_retries("http://x", json={"a": 1}, headers={"h": "v"}, timeout=7,
+                      sleep=lambda *_: None)
+    url, kwargs = client.calls[0]
+    assert url == "http://x"
+    assert kwargs == {"json": {"a": 1}, "headers": {"h": "v"}, "timeout": 7}
+
+
+def test_bytes_body_is_sent_unchanged_as_content(fake):
+    client = fake([resp(200)])
+    post_with_retries("http://x", content=b"signed-bytes", sleep=lambda *_: None)
+    assert client.calls[0][1]["content"] == b"signed-bytes"
+
+
+def test_set_client_none_restores_default(fake):
+    client = fake([resp(200)])
+    assert get_client() is client
+    set_client(None)
+    restored = get_client()
+    assert restored is not client
+    assert isinstance(restored, httpx.Client)
+
+
+def test_get_client_is_reused():
+    set_client(None)
+    try:
+        assert get_client() is get_client()
+    finally:
+        set_client(None)
+
+
+def test_no_requests_dependency_in_http_layer():
+    assert not hasattr(_http, "requests")
