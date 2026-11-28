@@ -97,8 +97,11 @@ store-chatbot checker, become the first hosts.
   `providers/ollama.py` with one `httpx.Client`, add `gatecheck.providers.set_client()`, and
   export a public `gatecheck.complete(model_id, system, user, **opts)`. Release 0.2.0.
   **Test:** the suite passes; Countercheck runs on 0.2.0 with no `gatecheck.providers`
-  import; a Kinescope-recorded `gatecheck run --only classification` replays offline with
-  zero divergences and a byte-identical report.
+  import; a Kinescope-recorded run replays offline with zero divergences and the same
+  results. Latency is wall-clock time, which a recording doesn't hold, so a replayed
+  report matches the recorded one on everything except its latency columns and timestamp.
+  Recording needs kinescope 0.0.3 or later: gatecheck runs tasks on a thread pool, and
+  older Kinescope stores refuse writes from worker threads.
 - [ ] **G2 — Applications as targets.** A `python:module.path:function` provider, so a
   suite can evaluate a whole pipeline (Sooth's forecaster, Countercheck's grader) instead of
   one model. With `--record`, the target's own model calls are recorded by Kinescope and

@@ -1,7 +1,7 @@
 """End-to-end: a real provider adapter talking to a local stub HTTP server.
 
 Unlike the other tests (which stub the provider object), these exercise the
-actual `requests` call path -- socket, headers, JSON body, retry/backoff, and
+actual httpx call path -- socket, headers, JSON body, retry/backoff, and
 response parsing -- against a server we control.
 """
 
