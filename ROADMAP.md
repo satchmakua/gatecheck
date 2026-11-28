@@ -93,7 +93,7 @@ on httpx with a public API, `kinescope.patch()`, whole applications as gatecheck
 probability and command graders. Then Sooth, my forecasting bot, and Countercheck, my
 store-chatbot checker, become the first hosts.
 
-- [ ] **G1 — httpx and a public API.** Replace `requests` in `providers/_http.py` and
+- [x] **G1 — httpx and a public API.** Replace `requests` in `providers/_http.py` and
   `providers/ollama.py` with one `httpx.Client`, add `gatecheck.providers.set_client()`, and
   export a public `gatecheck.complete(model_id, system, user, **opts)`. Release 0.2.0.
   **Test:** the suite passes; Countercheck runs on 0.2.0 with no `gatecheck.providers`
@@ -102,6 +102,10 @@ store-chatbot checker, become the first hosts.
   report matches the recorded one on everything except its latency columns and timestamp.
   Recording needs kinescope 0.0.3 or later: gatecheck runs tasks on a thread pool, and
   older Kinescope stores refuse writes from worker threads.
+  *Done 2026-11-28, released as 0.2.0.* Countercheck runs on the PyPI build through
+  `gatecheck.complete()`. A live Gemini call recorded with Kinescope 0.0.3 replayed with
+  the network blocked, with no divergences and no API key in the recording. Building it
+  found that Kinescope 0.0.2 couldn't record a threaded run at all, which 0.0.3 fixes.
 - [ ] **G2 — Applications as targets.** A `python:module.path:function` provider, so a
   suite can evaluate a whole pipeline (Sooth's forecaster, Countercheck's grader) instead of
   one model. With `--record`, the target's own model calls are recorded by Kinescope and
