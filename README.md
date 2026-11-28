@@ -25,7 +25,7 @@ brings a Node toolchain; Inspect AI is a full research framework; Braintrust is
 a SaaS with an account and a data pipeline. This harness occupies a deliberately
 small lane: a **dependency-light, self-hostable, vendor-neutral Python harness
 you can read end-to-end in an afternoon and gate CI on** — three runtime
-dependencies (`requests`, `pyyaml`, `jsonschema`), no SaaS, no Node, no account,
+dependencies (`httpx`, `pyyaml`, `jsonschema`), no SaaS, no Node, no account,
 no telemetry. Local models via Ollama are first-class (free, key-less), hosted
 providers are uniform raw-HTTP adapters (including a hand-rolled, test-vectored
 AWS SigV4 signer for Bedrock), and every artifact it produces is a plain file
@@ -129,6 +129,23 @@ with its prompt/output preview and the specific graders that failed. When tasks
 carry tags (set per-task or per-suite in the YAML), the reports add a **Tags**
 breakdown — pass rate per (tag, model) across suites, so you can see how a model
 does on, say, all `reasoning` tasks.
+
+## Use it from Python
+
+The same providers are one call away from your own code, so an application can use
+gatecheck as its model layer and its eval harness at once:
+
+```python
+import gatecheck
+
+reply = gatecheck.complete("anthropic:claude-haiku-4-5", "Answer in one word.", "Capital of France?",
+                           max_tokens=16)
+print(reply.text, reply.prompt_tokens, reply.completion_tokens)
+```
+
+Every call goes through one `httpx.Client`. `gatecheck.set_client(client)` swaps it, for a
+proxy or a client that records traffic (`kinescope.http_client()` records each call so the
+run replays offline), and `gatecheck.set_client(None)` restores the default.
 
 ## Regression gating
 
