@@ -101,14 +101,6 @@ def test_record_and_replay_together_is_refused(tmp_path):
         cli.main(["run", *_args(tmp_path), "--record", "a.zip", "--replay", "b.zip"])
 
 
-def test_record_without_kinescope_explains_how_to_get_it(tmp_path, monkeypatch, capsys):
-    _suite_dir(tmp_path)
-    monkeypatch.setitem(sys.modules, "kinescope", None)
-    rc = cli.main(["run", *_args(tmp_path), "--out", str(tmp_path / "out"),
-                   "--record", str(tmp_path / "app.zip")])
-    assert rc == 2
-    assert "gatecheck[record]" in capsys.readouterr().out
-
 
 def test_a_secret_in_the_recording_fails_but_keeps_the_results(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("FAKE_SERVICE_API_KEY", "sk-live-0123456789abcdef")

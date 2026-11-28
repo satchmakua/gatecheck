@@ -13,7 +13,8 @@ def _prompt(task):
     if task.get("prompt") is not None:
         return task["prompt"]
     if "input" in task:
-        return json.dumps(task["input"])
+        # default=str: YAML reads a bare date as a date, which JSON has no word for.
+        return json.dumps(task["input"], default=str, ensure_ascii=False)
     raise ValueError(f"task {task.get('id', '?')!r} needs a prompt or an input")
 
 
@@ -26,7 +27,7 @@ def load_suites(path, only=None):
     files = [p] if p.is_file() else sorted(p.glob("*.yaml"))
     suites = []
     for f in files:
-        raw = yaml.safe_load(f.read_text()) or {}
+        raw = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
         name = raw.get("name", f.stem)
         if only and name not in only:
             continue

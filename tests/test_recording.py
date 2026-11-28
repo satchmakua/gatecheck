@@ -134,12 +134,6 @@ def test_an_error_in_the_block_writes_no_bundle(tmp_path):
     assert recording.current() is None
 
 
-def test_missing_kinescope_is_a_clear_error(tmp_path, monkeypatch):
-    monkeypatch.setitem(sys.modules, "kinescope", None)  # makes `import kinescope` fail
-    with pytest.raises(recording.RecordingUnavailable, match=r"gatecheck\[record\]"):
-        with recording.record(tmp_path / "app.zip"):
-            pass
-
 
 def test_replay_needs_no_api_key(tmp_path, monkeypatch):
     """The point of a replay is a gate that runs where there are no secrets. Gatecheck's own

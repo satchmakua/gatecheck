@@ -63,3 +63,44 @@ def leaky(prompt):
 
     secret = os.environ["FAKE_SERVICE_API_KEY"]
     return gatecheck.complete("openai:gpt-4o-mini", "one word", f"{prompt} {secret}").text
+
+
+def quits(prompt):
+    """An application that calls sys.exit, as a script's main() often does."""
+    import sys
+
+    sys.exit(0)
+
+
+import httpx  # noqa: E402
+
+_SHARED = httpx.AsyncClient(
+    transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"ok": True}))
+)
+
+
+async def async_with_shared_client(prompt):
+    """Keeps one async client for the whole run, as real async applications do."""
+    reply = await _SHARED.get("https://api.example.test/ping")
+    return f"{prompt}:{reply.json()['ok']}"
+
+
+def returns_completion(prompt):
+    """Hands back the model's Completion itself, tokens and all."""
+    return gatecheck.complete("openai:gpt-4o-mini", "one word", prompt)
+
+
+def city(prompt):
+    return {"city": "Zürich"}
+
+
+LOOPS = []
+
+
+async def which_loop(prompt):
+    """Notes the event loop it ran on. A client kept between tasks only works if every
+    task runs on the same one."""
+    import asyncio
+
+    LOOPS.append(asyncio.get_running_loop())
+    return prompt

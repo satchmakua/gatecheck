@@ -78,9 +78,13 @@ def _run_recorded(args, run):
             else:
                 print(f"replayed with 0 divergences <- {args.replay}")
     except Exception as exc:
-        if results is None:
+        if results is None or not args.record:
             raise  # the run itself failed (or Kinescope is missing), not the recording
-        problems.append(f"the recording was not written: {exc}")
+        # Kinescope's own message goes on to suggest its command line. Keep what happened.
+        reason = str(exc).split(". ")[0].rstrip(".")
+        problems.append(f"the recording was not written: {reason}.")
+        problems.append("Take the secret out of what the run sends, or unset that variable "
+                        "for the run, and record again.")
     return results, problems
 
 
@@ -141,7 +145,7 @@ def main(argv=None):
     if args.record or args.replay:
         try:
             results, problems = _run_recorded(args, run)
-        except recording.RecordingUnavailable as exc:
+        except (recording.RecordingUnavailable, recording.BadRecording) as exc:
             print(exc)
             return 2
     else:
@@ -177,6 +181,7 @@ def main(argv=None):
                              tolerance=args.tolerance,
                              min_pass_rate=args.min_pass_rate)
         print("\n".join(lines))
+        ok = ok and not diverged  # answers from a recording this code no longer matches
         print("\nGATE:", "PASS" if ok else "FAIL")
         return finish(0 if ok else 1)
 

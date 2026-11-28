@@ -17,8 +17,10 @@ Kinescope is an optional dependency: `pip install "gatecheck[record]"` (Python 3
 """
 
 import contextlib
+import os
 import shutil
 import tempfile
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -35,6 +37,10 @@ _current = None
 
 class RecordingUnavailable(RuntimeError):
     """Raised when --record / --replay is asked for and Kinescope isn't installed."""
+
+
+class BadRecording(RuntimeError):
+    """Raised when the file given to replay is missing or isn't a recording."""
 
 
 @dataclass
@@ -150,7 +156,8 @@ def record(path, label="gatecheck"):
 
     The bundle is written only if the block finishes without an error. Kinescope refuses to
     write one that contains the value of a credential-looking environment variable
-    (`kinescope.SecretLeakError`), and in that case nothing is left at `path`.
+    (`kinescope.SecretLeakError`). In that case nothing is left at `path`: a file from an
+    earlier run is removed too, so it can't be mistaken for a recording of this one.
     """
     kinescope = _kinescope()
     from kinescope.store.local import LocalStore
@@ -163,22 +170,41 @@ def record(path, label="gatecheck"):
             with _active(Recording(session, "record")) as recording:
                 yield recording
         path.parent.mkdir(parents=True, exist_ok=True)
-        kinescope.export_bundle(session.run_id, path, store)
+        partial = path.with_name(path.name + ".partial")
+        try:
+            kinescope.export_bundle(session.run_id, partial, store)
+            os.replace(partial, path)
+        except BaseException:
+            partial.unlink(missing_ok=True)
+            path.unlink(missing_ok=True)
+            raise
     finally:
         _discard(store, workdir)
 
 
 @contextlib.contextmanager
 def replay(path):
-    """Answer every httpx call in the block from the bundle at `path`. Nothing goes out."""
+    """Answer every httpx call in the block from the bundle at `path`. Nothing goes out.
+
+    Every httpx client is routed through the recording whether or not the bundle was made
+    that way, so a bundle recorded by hand with `kinescope.http_client()` replays offline
+    too. Raises `BadRecording` if the file is missing or isn't a bundle.
+    """
     kinescope = _kinescope()
     from kinescope.store.local import LocalStore
 
+    path = Path(path)
+    if not path.is_file():
+        raise BadRecording(f"no such recording: {path}")
     workdir = tempfile.mkdtemp(prefix="gatecheck-replay-")
     store = LocalStore(Path(workdir) / "store")
     try:
-        run_id = kinescope.import_bundle(Path(path), store)
+        try:
+            run_id = kinescope.import_bundle(path, store)
+        except (zipfile.BadZipFile, KeyError, ValueError) as exc:
+            raise BadRecording(f"{path} is not a recording ({exc})") from exc
         with kinescope.replay(run_id, store=store) as session:
+            kinescope.patch()  # nothing httpx sends may reach the network during a replay
             with _active(Recording(session, "replay")) as recording:
                 yield recording
     finally:

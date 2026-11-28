@@ -148,9 +148,8 @@ print(reply.text, reply.prompt_tokens, reply.completion_tokens)
 ```
 
 Every call goes through one `httpx.Client`. `gatecheck.set_client(client)` swaps it, for a
-proxy or a client that records traffic (`kinescope.http_client()` from kinescope 0.0.3 or
-later records each call so the run replays offline), and `gatecheck.set_client(None)`
-restores the default.
+proxy or your own transport, and `gatecheck.set_client(None)` restores the default. To
+record a run and replay it offline, see [Record once, gate offline](#record-once-gate-offline).
 
 ## Evaluate your application
 
@@ -163,7 +162,7 @@ answers.
 import gatecheck
 
 def answer(item):
-    return gatecheck.complete("gemini:gemini-3.5-flash-lite", item["policy"], item["question"]).text
+    return gatecheck.complete("anthropic:claude-haiku-4-5", item["policy"], item["question"]).text
 ```
 
 ```yaml
@@ -183,7 +182,11 @@ The function gets the task's `input` (any YAML value) or, if there isn't one, it
 It can be `async`, and it can call models with any client. What it returns is the output: a
 string as it is, anything else as JSON. Modules are found in the folder you run from, so
 the project doesn't have to be installed. Everything else works as it does for a model:
-graders, baselines, the gate, the reports.
+graders, baselines, the gate, the reports. A judge grader needs its own `judge_model`,
+since a function can't judge its own output.
+
+A suite file names code to run, so treat one from someone else the way you'd treat their
+code.
 
 ### Record once, gate offline
 
@@ -193,21 +196,30 @@ gatecheck baseline --only shop --record runs/shop.zip    # real calls, with your
 gatecheck gate     --only shop --replay runs/shop.zip    # no key, no network, no cost
 ```
 
-`--record` saves every model call the run makes to one file, and prices each task from the
-calls its function made. `--replay` answers those calls from the file, so the gate can run
-on a pull request with no secrets. That covers everything after the model calls: parsing,
+`--record` saves every model call the run makes to one file. `--replay` answers those calls
+from the file, so the gate can run on a pull request with no secrets, and a replayed run
+reports no tokens and no cost. That covers everything after the model calls: parsing,
 rules, how answers are combined. A changed prompt is a different request, so the replay
 reports that the recording no longer matches and fails. Record it again.
+
+**What a target costs.** While recording, gatecheck adds up the calls the function made:
+plain (not streamed) chat calls to OpenAI, Anthropic and Gemini, for models in the pricing
+table. Without `--record` it can't see inside your function, so the task reports $0 and
+`--max-cost` can't stop it. The exception is a function that returns the `Completion` from
+`gatecheck.complete()` itself, which is priced by its model.
 
 The limits:
 
 - **Only httpx calls are recorded.** That covers the OpenAI and Anthropic SDKs, litellm and
   gatecheck's own providers. `requests` and subprocesses aren't seen.
-- **Recorded runs go one task at a time**, so the calls replay in the same order.
-- **The file holds requests and responses as sent.** It isn't written if it contains the
-  value of a credential-looking environment variable.
-- **Usage is read for OpenAI, Anthropic, Gemini and Ollama hosts.** Calls to other hosts
-  are recorded and replayed, but their tokens aren't counted.
+- **Calls have to happen in the same order each run.** Recorded runs go one task at a time
+  for that reason. A function that makes its own calls in parallel (threads,
+  `asyncio.gather`) can send them in a different order, and then a replay doesn't match.
+- **"No key" means gatecheck's own providers.** If your code checks for a key itself, give
+  it a placeholder value in CI.
+- **The file holds requests and responses as sent**, including headers that aren't
+  secrets, such as an organization id. It isn't written if it contains the value of a
+  credential-looking environment variable.
 
 ## Regression gating
 

@@ -33,8 +33,8 @@ def _judge_model_ids(spec, fallback):
     models = spec.get("judge_models") or spec.get("judge_model") or fallback
     if not models:
         raise ValueError(
-            "an llm_judge grader needs judge_model (or --judge-model) when the target is a "
-            "python: function, which can't judge its own output"
+            f"a {spec.get('type', 'judge')} grader needs judge_model (or --judge-model) when "
+            "the target is a python: function, which can't judge its own output"
         )
     return [models] if isinstance(models, str) else list(models)
 
@@ -66,7 +66,9 @@ def run_task(suite, task, model_id, default_provider, options,
     # A provider can opt out (an application target does: its code changes between runs).
     comp = None
     key = None
-    use_cache = cache is not None and getattr(provider, "cacheable", True)
+    # Both hooks are read from the provider's class, not the instance: a test double made
+    # with unittest.mock answers to every attribute name, and it defines neither.
+    use_cache = cache is not None and getattr(type(provider), "cacheable", True)
     if use_cache:
         key = (full_id, json.dumps(messages, sort_keys=True),
                json.dumps(options or {}, sort_keys=True))
@@ -76,9 +78,8 @@ def run_task(suite, task, model_id, default_provider, options,
         try:
             # A provider that wants the whole task (structured input, not just messages)
             # defines complete_task; every other provider gets the messages.
-            complete_task = getattr(provider, "complete_task", None)
-            if complete_task is not None:
-                comp = complete_task(task, model, messages, options)
+            if getattr(type(provider), "complete_task", None) is not None:
+                comp = provider.complete_task(task, model, messages, options)
             else:
                 comp = provider.complete(model, messages, options=options)
         except Exception as exc:
@@ -111,9 +112,12 @@ def run_task(suite, task, model_id, default_provider, options,
                           system=task.system, prompt=task.prompt, output=comp.text,
                           tags=task.tags, error=f"grading failed: {exc}")
 
-    judge_cost = round(sum(judge_costs), 6)
-    if cached:
-        # served from cache: no API call, so no task tokens/cost/latency
+    rec = recording.current()
+    replayed = rec is not None and rec.mode == "replay"
+    # A replay answers every call from the recording, the judge's included: nothing is spent.
+    judge_cost = 0.0 if replayed else round(sum(judge_costs), 6)
+    if cached or replayed:
+        # served from the cache or a recording: no API call, so no task tokens/cost/latency
         prompt_tokens = completion_tokens = 0
         task_cost = latency = 0.0
     else:
@@ -222,9 +226,14 @@ def run_suites(suites, config, cli_models=None, deterministic_only=False,
     options = config.get("model_options", {})
     default_provider = config.get("default_provider", "ollama")
     workers = max(1, workers)
-    if recording.current() is not None:
+    recorded = recording.current() is not None
+    if recorded:
         workers = 1  # a recording replays by position, so its calls must keep their order
-    if cache_dir:
+    if recorded:
+        # A task answered from the cache makes no call, so it would be missing from the
+        # recording. Recording and replaying do their own skipping of calls.
+        cache_store = None
+    elif cache_dir:
         cache_store = DiskCache(cache_dir)
     elif cache:
         cache_store = {}
