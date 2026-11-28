@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.3.0 (2026-11-28)
+
+- **Your application as the target.** A model id of `python:module.path:function` runs your
+  own code, so a suite evaluates a whole pipeline with the same tasks, graders, baselines
+  and gate as a bare model. The function gets the task's new `input` field (any YAML
+  value) or its prompt, may be `async`, and returns a string, a `Completion`, or anything
+  JSON can hold. Modules resolve from the working directory. A target that raises is one
+  failed task, and the completion cache is never used for a target.
+- **`--record FILE` and `--replay FILE`** on `run`, `baseline` and `gate`. Recording saves
+  every httpx call the run makes to one Kinescope bundle and prices each target task from
+  the calls its function made. Replaying answers them from the file: no key, no network,
+  no cost. A replay that no longer matches its recording lists the divergences and fails.
+  Needs the new optional extra, `pip install "gatecheck[record]"` (Python 3.11+).
+- **`gatecheck.recording`** has the same thing for Python: `record(path)`, `replay(path)`.
+- **Built-in providers don't ask for an API key during a replay.** Nothing is sent, so a
+  gate has to work where there are no secrets.
+- **An `llm_judge` grader needs its own judge model when the target is a function.** It
+  used to default to the model under test, and a function can't judge itself.
+- `Completion` gains an optional `cost_usd`, for a provider that knows what a call cost.
+
 ## 0.2.0 (2026-11-28)
 
 - **httpx instead of requests.** Every provider, Ollama included, sends through one shared

@@ -90,6 +90,10 @@ the report, the HTML dashboard and the per-task transcripts, failures included.
   zero-config, free), **OpenAI**, **Anthropic**, **Google Gemini**, and **Amazon
   Bedrock** (Anthropic models, SigV4-signed). Models are addressed as
   `provider:model`, e.g. `ollama:llama3.1:8b` or `openai:gpt-4o-mini`.
+- **Your application as the target.** `python:module:function` points a suite at your own
+  code, so the whole pipeline is tested with the same tasks, graders and gate.
+- **Record and replay.** `--record` saves every model call a run makes to one file.
+  `--replay` answers them from it, so a gate runs in CI with no keys and no cost.
 
 ## How it fits together
 
@@ -147,6 +151,63 @@ Every call goes through one `httpx.Client`. `gatecheck.set_client(client)` swaps
 proxy or a client that records traffic (`kinescope.http_client()` from kinescope 0.0.3 or
 later records each call so the run replays offline), and `gatecheck.set_client(None)`
 restores the default.
+
+## Evaluate your application
+
+A model id doesn't have to name a model. `python:module:function` names your own code, so
+a suite tests the whole pipeline: the retrieval, the model calls, and what you do with the
+answers.
+
+```python
+# shop.py
+import gatecheck
+
+def answer(item):
+    return gatecheck.complete("gemini:gemini-3.5-flash-lite", item["policy"], item["question"]).text
+```
+
+```yaml
+# suites/shop.yaml
+name: shop
+models: ["python:shop:answer"]
+tasks:
+  - id: return-window
+    input:
+      policy: "Returns are accepted within 14 days. Answer in one short sentence."
+      question: "How many days do I have to return an item?"
+    graders:
+      - {type: contains, any_of: ["14"]}
+```
+
+The function gets the task's `input` (any YAML value) or, if there isn't one, its `prompt`.
+It can be `async`, and it can call models with any client. What it returns is the output: a
+string as it is, anything else as JSON. Modules are found in the folder you run from, so
+the project doesn't have to be installed. Everything else works as it does for a model:
+graders, baselines, the gate, the reports.
+
+### Record once, gate offline
+
+```bash
+pip install "gatecheck[record]"                         # adds Kinescope; Python 3.11+
+gatecheck baseline --only shop --record runs/shop.zip    # real calls, with your key
+gatecheck gate     --only shop --replay runs/shop.zip    # no key, no network, no cost
+```
+
+`--record` saves every model call the run makes to one file, and prices each task from the
+calls its function made. `--replay` answers those calls from the file, so the gate can run
+on a pull request with no secrets. That covers everything after the model calls: parsing,
+rules, how answers are combined. A changed prompt is a different request, so the replay
+reports that the recording no longer matches and fails. Record it again.
+
+The limits:
+
+- **Only httpx calls are recorded.** That covers the OpenAI and Anthropic SDKs, litellm and
+  gatecheck's own providers. `requests` and subprocesses aren't seen.
+- **Recorded runs go one task at a time**, so the calls replay in the same order.
+- **The file holds requests and responses as sent.** It isn't written if it contains the
+  value of a credential-looking environment variable.
+- **Usage is read for OpenAI, Anthropic, Gemini and Ollama hosts.** Calls to other hosts
+  are recorded and replayed, but their tokens aren't counted.
 
 ## Regression gating
 

@@ -106,11 +106,17 @@ store-chatbot checker, become the first hosts.
   `gatecheck.complete()`. A live Gemini call recorded with Kinescope 0.0.3 replayed with
   the network blocked, with no divergences and no API key in the recording. Building it
   found that Kinescope 0.0.2 couldn't record a threaded run at all, which 0.0.3 fixes.
-- [ ] **G2 — Applications as targets.** A `python:module.path:function` provider, so a
+- [x] **G2 — Applications as targets.** A `python:module.path:function` provider, so a
   suite can evaluate a whole pipeline (Sooth's forecaster, Countercheck's grader) instead of
   one model. With `--record`, the target's own model calls are recorded by Kinescope and
   priced from the recording.
   **Test:** a suite runs against a three-line Python target and the report counts its cost.
+  *Done 2026-11-28 (0.3.0).* A model id of `python:module:function` runs your own code as
+  the target, with structured `input`. `--record FILE` records the run's model calls and
+  prices each task from the calls its function made; `--replay FILE` answers them from the
+  file. Checked live: a three-line target calling Gemini was recorded, then gated with the
+  key removed from the environment: pass, no divergences, no cost. That run found that the
+  built-in providers asked for a key even during a replay, which is fixed.
 - [ ] **G3 — `probability` and `command` graders.** `probability` scores a forecast against
   the outcome with Brier and log score, reports means with bootstrap intervals, and gates
   on a score regression beyond a tolerance. `command` runs a command on the output and
