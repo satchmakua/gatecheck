@@ -1,7 +1,7 @@
 # Gatecheck
 
 [![PyPI](https://img.shields.io/pypi/v/gatecheck)](https://pypi.org/project/gatecheck/)
-[![Python versions](https://img.shields.io/pypi/pyversions/gatecheck)](https://pypi.org/project/gatecheck/)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)](https://pypi.org/project/gatecheck/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 Gatecheck is a small eval harness for LLM apps. You write task suites in YAML, it
