@@ -135,3 +135,25 @@ def test_get_client_is_reused():
 
 def test_no_requests_dependency_in_http_layer():
     assert not hasattr(_http, "requests")
+
+
+@pytest.mark.parametrize("exc", [
+    httpx.LocalProtocolError("illegal header value"),   # e.g. an API key with a newline
+    httpx.UnsupportedProtocol("no scheme in url"),
+])
+def test_does_not_retry_errors_a_retry_cannot_fix(fake, exc):
+    client = fake([exc, resp(200)])
+    with pytest.raises(type(exc)):
+        post_with_retries("http://x", sleep=lambda *_: None)
+    assert len(client.calls) == 1
+
+
+@pytest.mark.parametrize("exc", [
+    httpx.RemoteProtocolError("server disconnected"),
+    httpx.ProxyError("proxy refused"),
+    httpx.ReadError("connection reset"),
+])
+def test_retries_dropped_connections(fake, exc):
+    client = fake([exc, resp(200)])
+    assert post_with_retries("http://x", sleep=lambda *_: None).status_code == 200
+    assert len(client.calls) == 2

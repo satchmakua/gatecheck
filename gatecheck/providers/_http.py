@@ -17,6 +17,11 @@ import httpx
 # Status codes worth retrying: rate limiting and transient server errors.
 RETRY_STATUSES = frozenset({429, 500, 502, 503, 504, 529})
 
+# Transport failures worth retrying: timeouts, and connections that fail or drop. Errors a
+# retry can't fix (a malformed request, an unsupported URL) fail at once instead.
+RETRY_ERRORS = (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError,
+                httpx.ProxyError)
+
 _client = None
 
 
@@ -45,18 +50,18 @@ def post_with_retries(url, *, max_retries=3, base_delay=0.5, max_delay=8.0,
     """POST `url` through the shared client, retrying transient failures with backoff.
 
     `kwargs` go to `httpx.Client.post` unchanged (`json=`, `content=`, `headers=`,
-    `timeout=`). Retries on transport errors (connection failures, timeouts) and the status
-    codes in RETRY_STATUSES, up to `max_retries` times. A numeric Retry-After header
-    overrides the computed backoff for that attempt. A 2xx response is returned; a
-    non-retryable status raises `httpx.HTTPStatusError` immediately. If every attempt
-    fails, the last error is raised.
+    `timeout=`). Retries on the transport errors in RETRY_ERRORS (timeouts, failed or
+    dropped connections) and the status codes in RETRY_STATUSES, up to `max_retries` times.
+    A numeric Retry-After header overrides the computed backoff for that attempt. A 2xx
+    response is returned; a non-retryable status raises `httpx.HTTPStatusError`
+    immediately. If every attempt fails, the last error is raised.
     """
     last_exc = None
     for attempt in range(max_retries + 1):
         delay = None
         try:
             resp = get_client().post(url, **kwargs)
-        except httpx.TransportError as exc:
+        except RETRY_ERRORS as exc:
             last_exc = exc
         else:
             if resp.status_code not in RETRY_STATUSES:

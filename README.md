@@ -144,8 +144,9 @@ print(reply.text, reply.prompt_tokens, reply.completion_tokens)
 ```
 
 Every call goes through one `httpx.Client`. `gatecheck.set_client(client)` swaps it, for a
-proxy or a client that records traffic (`kinescope.http_client()` records each call so the
-run replays offline), and `gatecheck.set_client(None)` restores the default.
+proxy or a client that records traffic (`kinescope.http_client()` from kinescope 0.0.3 or
+later records each call so the run replays offline), and `gatecheck.set_client(None)`
+restores the default.
 
 ## Regression gating
 
