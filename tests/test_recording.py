@@ -139,3 +139,30 @@ def test_missing_kinescope_is_a_clear_error(tmp_path, monkeypatch):
     with pytest.raises(recording.RecordingUnavailable, match=r"gatecheck\[record\]"):
         with recording.record(tmp_path / "app.zip"):
             pass
+
+
+def test_replay_needs_no_api_key(tmp_path, monkeypatch):
+    """The point of a replay is a gate that runs where there are no secrets. Gatecheck's own
+    providers refuse to send without a key, so a replay must not ask them for one."""
+    path = tmp_path / "app.zip"
+    suite = _suite(["say positive"])
+    set_client(httpx.Client(transport=httpx.MockTransport(_reply)))
+    with recording.record(path):
+        (recorded,) = run_suites([suite], CONFIG)
+
+    monkeypatch.delenv("OPENAI_API_KEY")
+    keyless = OpenAIProvider()  # built with no key, as it would be in CI
+    monkeypatch.setattr(api, "get_provider", lambda name: keyless)
+    set_client(httpx.Client(transport=httpx.MockTransport(_forbidden)))
+    with recording.replay(path) as rep:
+        (replayed,) = run_suites([suite], CONFIG)
+
+    assert replayed.error is None
+    assert replayed.output == recorded.output
+    assert rep.divergences == []
+
+
+def test_a_missing_key_still_fails_outside_a_replay(monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY")
+    with pytest.raises(RuntimeError, match="OPENAI_API_KEY is not set"):
+        OpenAIProvider().complete("gpt-4o-mini", [{"role": "user", "content": "hi"}])

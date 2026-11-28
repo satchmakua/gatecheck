@@ -113,6 +113,16 @@ def current():
     return _current
 
 
+def placeholder_key():
+    """A stand-in API key while a run is being replayed, otherwise None.
+
+    A replay sends nothing, so it must work where there are no secrets (CI on a pull
+    request). Providers refuse to build a request without a key, so during a replay they
+    are handed this instead. Headers aren't part of what a recording matches on.
+    """
+    return "replayed-no-key" if _current is not None and _current.mode == "replay" else None
+
+
 @contextlib.contextmanager
 def _active(recording):
     global _current

@@ -3,6 +3,7 @@
 import os
 import time
 
+from .. import recording
 from ..types import Completion
 from ._claude import accepts_sampling
 from ._http import post_with_retries
@@ -24,7 +25,8 @@ class AnthropicProvider(Provider):
         return bool(self.api_key)
 
     def complete(self, model, messages, options=None):
-        if not self.api_key:
+        api_key = self.api_key or recording.placeholder_key()
+        if not api_key:
             raise RuntimeError("ANTHROPIC_API_KEY is not set")
         # Anthropic takes the system prompt as a separate top-level field.
         system = None
@@ -49,7 +51,7 @@ class AnthropicProvider(Provider):
         resp = post_with_retries(
             f"{self.base_url}/messages",
             headers={
-                "x-api-key": self.api_key,
+                "x-api-key": api_key,
                 "anthropic-version": self.version,
                 "content-type": "application/json",
             },
