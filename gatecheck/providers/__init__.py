@@ -1,5 +1,6 @@
 """Provider registry and the 'provider:model' id parser."""
 
+from ._http import get_client, set_client
 from .anthropic import AnthropicProvider
 from .bedrock import BedrockProvider
 from .gemini import GeminiProvider

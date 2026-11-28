@@ -134,7 +134,7 @@ class BedrockProvider(Provider):
             extra_headers={"content-type": "application/json"}))
 
         started = time.time()
-        resp = post_with_retries(url, headers=headers, data=raw,
+        resp = post_with_retries(url, headers=headers, content=raw,
                                  timeout=self.timeout, max_retries=self.max_retries)
         data = resp.json()
         text = "".join(b.get("text", "") for b in data.get("content", [])

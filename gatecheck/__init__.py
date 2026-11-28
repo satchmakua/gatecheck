@@ -4,4 +4,10 @@ Pillars: task suites, deterministic + LLM-as-judge graders, regression gating,
 and cost/latency tracking.
 """
 
-__version__ = "0.1.1"
+__version__ = "0.2.0"
+
+from .api import complete
+from .providers import set_client
+from .types import Completion
+
+__all__ = ["Completion", "complete", "set_client", "__version__"]

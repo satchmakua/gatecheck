@@ -2,9 +2,8 @@
 
 import time
 
-import requests
-
 from ..types import Completion
+from ._http import get_client
 from .base import Provider
 
 
@@ -20,7 +19,7 @@ class OllamaProvider(Provider):
         if options:
             payload["options"] = options
         started = time.time()
-        resp = requests.post(f"{self.host}/api/chat", json=payload, timeout=self.timeout)
+        resp = get_client().post(f"{self.host}/api/chat", json=payload, timeout=self.timeout)
         resp.raise_for_status()
         data = resp.json()
         return Completion(
@@ -34,7 +33,7 @@ class OllamaProvider(Provider):
 
     def available(self):
         try:
-            requests.get(f"{self.host}/api/tags", timeout=5).raise_for_status()
+            get_client().get(f"{self.host}/api/tags", timeout=5).raise_for_status()
             return True
         except Exception:
             return False
