@@ -1,10 +1,20 @@
 """Load eval suites from YAML files."""
 
+import json
 from pathlib import Path
 
 import yaml
 
 from .types import Suite, Task
+
+
+def _prompt(task):
+    """A task's prompt: its own, or the JSON text of its structured `input`."""
+    if task.get("prompt") is not None:
+        return task["prompt"]
+    if "input" in task:
+        return json.dumps(task["input"])
+    raise ValueError(f"task {task.get('id', '?')!r} needs a prompt or an input")
 
 
 def load_suites(path, only=None):
@@ -24,10 +34,11 @@ def load_suites(path, only=None):
         tasks = [
             Task(
                 id=t["id"],
-                prompt=t["prompt"],
+                prompt=_prompt(t),
                 system=t.get("system"),
                 graders=t.get("graders", []),
                 expected=t.get("expected"),
+                input=t.get("input"),
                 # suite-level tags apply to every task, plus the task's own
                 tags=list(dict.fromkeys([*suite_tags, *(t.get("tags", []) or [])])),
             )

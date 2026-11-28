@@ -57,21 +57,29 @@ def run_task(suite, task, model_id, default_provider, options,
     # (model, messages, options) call so duplicates aren't paid for twice.
     # Exact when sequential; best-effort under concurrency (the get/set is a
     # check-then-act, so two simultaneous identical misses can both run).
+    # A provider can opt out (an application target does: its code changes between runs).
     comp = None
     key = None
-    if cache is not None:
+    use_cache = cache is not None and getattr(provider, "cacheable", True)
+    if use_cache:
         key = (full_id, json.dumps(messages, sort_keys=True),
                json.dumps(options or {}, sort_keys=True))
         comp = cache.get(key)
     cached = comp is not None
     if comp is None:
         try:
-            comp = provider.complete(model, messages, options=options)
+            # A provider that wants the whole task (structured input, not just messages)
+            # defines complete_task; every other provider gets the messages.
+            complete_task = getattr(provider, "complete_task", None)
+            if complete_task is not None:
+                comp = complete_task(task, model, messages, options)
+            else:
+                comp = provider.complete(model, messages, options=options)
         except Exception as exc:
             return TaskResult(suite=suite.name, task_id=task.id, model=full_id,
                               system=task.system, prompt=task.prompt,
                               tags=task.tags, error=str(exc))
-        if cache is not None:
+        if use_cache:
             cache[key] = comp
 
     judge_costs = []  # one entry per judge call, summed into the task's cost
@@ -103,7 +111,9 @@ def run_task(suite, task, model_id, default_provider, options,
     else:
         prompt_tokens = comp.prompt_tokens
         completion_tokens = comp.completion_tokens
-        task_cost = cost_usd(full_id, comp.prompt_tokens, comp.completion_tokens)
+        own_cost = getattr(comp, "cost_usd", None)  # a provider that priced the call itself
+        task_cost = (own_cost if own_cost is not None
+                     else cost_usd(full_id, comp.prompt_tokens, comp.completion_tokens))
         latency = comp.latency_s
 
     return TaskResult(
