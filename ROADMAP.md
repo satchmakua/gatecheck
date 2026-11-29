@@ -117,11 +117,17 @@ store-chatbot checker, become the first hosts.
   file. Checked live: a three-line target calling Gemini was recorded, then gated with the
   key removed from the environment: pass, no divergences, no cost. That run found that the
   built-in providers asked for a key even during a replay, which is fixed.
-- [ ] **G3 — `probability` and `command` graders.** `probability` scores a forecast against
+- [x] **G3 — `probability` and `command` graders.** `probability` scores a forecast against
   the outcome with Brier and log score, reports means with bootstrap intervals, and gates
   on a score regression beyond a tolerance. `command` runs a command on the output and
   passes on exit 0 (for WyrdBench and C-to-Rust checks).
   **Test:** both have tests, and Brier matches a hand computation on five cases.
+  *Done 2026-11-29 (unreleased, on `main`).* 50 new tests: Brier and log score match
+  five forecasts worked by hand, the report's means and intervals come out the same on
+  every run, the gate fails a Brier rise beyond `--brier-tolerance`, and a suite runs end
+  to end through a `python:` target into the Markdown, HTML and CSV reports. The
+  reference column puts another forecaster's score, such as a prediction community's,
+  beside the one under test.
 - [ ] **G4 — Sooth's scoreboard.** Sooth's backtest on resolved Metaculus questions, its
   combiner gate and its live track record all run through gatecheck.
   **Test:** Sooth's README reports its score from gatecheck runs.

@@ -91,13 +91,23 @@ def _run_recorded(args, run):
 def _text_table(rows):
     if not rows:
         return "(no results)"
-    return "\n".join(
-        f"{r['suite']:<18} {r['model']:<26} "
-        f"pass={r['pass_rate']} ci=[{r['pass_rate_lo']},{r['pass_rate_hi']}] "
-        f"judge={r['mean_judge']} "
-        f"cost=${r['cost_usd']} p50={r['p50_latency_s']}s p95={r['p95_latency_s']}s"
-        for r in rows
-    )
+    lines = []
+    for r in rows:
+        lines.append(
+            f"{r['suite']:<18} {r['model']:<26} "
+            f"pass={r['pass_rate']} ci=[{r['pass_rate_lo']},{r['pass_rate_hi']}] "
+            f"judge={r['mean_judge']} "
+            f"cost=${r['cost_usd']} p50={r['p50_latency_s']}s p95={r['p95_latency_s']}s")
+        if r.get("forecasts"):
+            line = (f"{'':<18} forecasts={r['forecasts']} "
+                    f"brier={r['brier']} ci=[{r['brier_lo']},{r['brier_hi']}] "
+                    f"log={r['log_score']} ci=[{r['log_lo']},{r['log_hi']}]")
+            if r.get("ref_brier") is not None:
+                line += (f" | reference brier={r['ref_brier']} log={r['ref_log']}"
+                         f" | vs reference {r['brier_vs_ref']:+.4f} "
+                         f"ci=[{r['brier_vs_ref_lo']:+.4f},{r['brier_vs_ref_hi']:+.4f}]")
+            lines.append(line)
+    return "\n".join(lines)
 
 
 def main(argv=None):
@@ -119,6 +129,9 @@ def main(argv=None):
     p_gate.add_argument("--baseline-dir", default="baselines")
     p_gate.add_argument("--tolerance", type=float, default=0.0)
     p_gate.add_argument("--min-pass-rate", type=float, default=None)
+    p_gate.add_argument("--brier-tolerance", type=float, default=0.0,
+                        help="allow a forecasting suite's mean Brier score to rise this "
+                             "much above the baseline before failing")
     p_gate.add_argument("--out", default="results")
 
     args = parser.parse_args(argv)
@@ -179,7 +192,8 @@ def main(argv=None):
         path = Path(args.baseline_dir) / f"{args.name}.json"
         ok, lines = run_gate(results, path,
                              tolerance=args.tolerance,
-                             min_pass_rate=args.min_pass_rate)
+                             min_pass_rate=args.min_pass_rate,
+                             brier_tolerance=args.brier_tolerance)
         print("\n".join(lines))
         ok = ok and not diverged  # answers from a recording this code no longer matches
         print("\nGATE:", "PASS" if ok else "FAIL")
