@@ -18,6 +18,11 @@ def grade(item):
     return {"question": item["question"], "days": int(days), "ok": int(days) <= 30}
 
 
+def forecast(item):
+    """A forecaster that answers with the task's own guess: stands in for a pipeline."""
+    return {"probability": item["guess"], "reasoning": "fixed for the test"}
+
+
 def with_system(prompt, system=None):
     return f"{system}|{prompt}"
 

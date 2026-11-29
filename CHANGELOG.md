@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+- **The `probability` grader scores forecasts.** It reads a probability from the output (a
+  number, a percentage, JSON with a `probability` field, or a `Probability: 58%` line) and
+  scores it against the task's `outcome` with the Brier and log scores. An optional
+  `reference` forecast is scored the same way. A task passes when it holds a valid
+  probability, or, with `max_brier`, when its Brier score is at most that.
+- **Forecast scores in every report.** A (suite, model) that forecasts gets the mean Brier
+  and log scores with 95% bootstrap intervals, the reference's scores, and the paired
+  difference with its interval: in the Markdown, HTML and text summaries, and as new CSV
+  columns.
+- **The gate checks forecasts.** Baselines keep the mean Brier score, and `gatecheck gate`
+  fails when it rises more than `--brier-tolerance` (default 0) above the baseline's.
+- **The `command` grader** runs a command on the output and passes on exit 0. The output
+  goes to its stdin, or to a temporary file whose path replaces `{file}`.
+- `GradeResult` gains `metrics`, a dict of the numbers a grader measured.
+
 ## 0.3.0 (2026-11-28)
 
 - **Your application as the target.** A model id of `python:module.path:function` runs your

@@ -1,16 +1,21 @@
 """Grader registry and dispatch."""
 
 from ..types import GradeResult
+from .command import grade_command
 from .deterministic import DETERMINISTIC
+from .forecast import grade_probability
 from .llm_judge import grade_llm_judge
 from .pairwise import grade_pairwise
 
-_GRADERS = dict(DETERMINISTIC)
+# No model in the loop: these run under --deterministic-only.
+_NO_MODEL = {**DETERMINISTIC, "probability": grade_probability, "command": grade_command}
+
+_GRADERS = dict(_NO_MODEL)
 _GRADERS["llm_judge"] = grade_llm_judge
 _GRADERS["pairwise"] = grade_pairwise
 
-# judge-backed graders are NOT in DETERMINISTIC -> skipped under --deterministic-only
-DETERMINISTIC_TYPES = set(DETERMINISTIC)
+# judge-backed graders are NOT in _NO_MODEL -> skipped under --deterministic-only
+DETERMINISTIC_TYPES = set(_NO_MODEL)
 JUDGE_TYPES = {"llm_judge", "pairwise"}
 
 

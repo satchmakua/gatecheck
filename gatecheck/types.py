@@ -22,14 +22,17 @@ class Completion:
 class GradeResult:
     """The verdict from a single grader.
 
-    passed: True/False for graders that decide; None for ones that can't
-            (e.g. an unparseable judge response).
-    score:  raw grader score where applicable (e.g. an LLM judge's 1-5).
+    passed:  True/False for graders that decide; None for ones that can't
+             (e.g. an unparseable judge response).
+    score:   raw grader score where applicable (e.g. an LLM judge's 1-5).
+    metrics: named numbers a grader measured, for reports to aggregate (the probability
+             grader's Brier and log scores).
     """
     grader: str
     passed: Optional[bool] = None
     score: Optional[float] = None
     detail: str = ""
+    metrics: dict = field(default_factory=dict)
 
 
 @dataclass

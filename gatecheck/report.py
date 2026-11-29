@@ -4,6 +4,7 @@ import csv
 import html
 import json
 import math
+import random
 import statistics
 from dataclasses import asdict
 from datetime import datetime
@@ -13,6 +14,17 @@ SUMMARY_COLS = ["suite", "model", "tasks", "passed", "pass_rate",
                 "pass_rate_lo", "pass_rate_hi", "mean_judge",
                 "prompt_tokens", "completion_tokens", "cost_usd", "judge_cost_usd",
                 "p50_latency_s", "p95_latency_s"]
+
+# Filled in for a (suite, model) whose tasks use the probability grader; None otherwise.
+# Means over the scored forecasts, each with a 95% bootstrap interval. `ref_*` scores the
+# reference forecasts on the same tasks, and `brier_vs_ref` is the paired difference
+# (negative: the model under test beat the reference).
+FORECAST_COLS = ["forecasts", "brier", "brier_lo", "brier_hi",
+                 "log_score", "log_lo", "log_hi",
+                 "ref_forecasts", "ref_brier", "ref_log",
+                 "brier_vs_ref", "brier_vs_ref_lo", "brier_vs_ref_hi"]
+
+BOOTSTRAP_RESAMPLES = 2000
 
 
 def summarize(results):
@@ -43,8 +55,43 @@ def summarize(results):
             "judge_cost_usd": round(sum(x.judge_cost_usd for x in rs), 6),
             "p50_latency_s": round(statistics.median(latencies), 3) if latencies else None,
             "p95_latency_s": round(_percentile(latencies, 95), 3) if latencies else None,
+            **_forecast_scores(rs),
         })
     return rows
+
+
+def _forecast_scores(results):
+    """Mean Brier and log scores over a group's scored forecasts, with 95% intervals."""
+    scored = [g.metrics for r in results if not r.error for g in r.grades
+              if g.grader == "probability" and "brier" in g.metrics]
+    row = dict.fromkeys(FORECAST_COLS)
+    if not scored:
+        return row
+    row["forecasts"] = len(scored)
+    row["brier"], row["brier_lo"], row["brier_hi"] = _mean_ci([m["brier"] for m in scored])
+    row["log_score"], row["log_lo"], row["log_hi"] = _mean_ci([m["log"] for m in scored])
+    paired = [m for m in scored if "ref_brier" in m]
+    if paired:
+        row["ref_forecasts"] = len(paired)
+        row["ref_brier"] = round(statistics.mean(m["ref_brier"] for m in paired), 4)
+        row["ref_log"] = round(statistics.mean(m["ref_log"] for m in paired), 4)
+        row["brier_vs_ref"], row["brier_vs_ref_lo"], row["brier_vs_ref_hi"] = _mean_ci(
+            [m["brier"] - m["ref_brier"] for m in paired])
+    return row
+
+
+def _mean_ci(xs, resamples=BOOTSTRAP_RESAMPLES):
+    """The mean and a 95% percentile-bootstrap interval, rounded to 4 places.
+
+    The resampling is seeded, so the same scores always give the same interval.
+    """
+    mean = statistics.mean(xs)
+    rng = random.Random(0)
+    n = len(xs)
+    means = sorted(sum(rng.choices(xs, k=n)) / n for _ in range(resamples))
+    lo = means[int(0.025 * (resamples - 1))]
+    hi = means[int(math.ceil(0.975 * (resamples - 1)))]
+    return round(mean, 4), round(lo, 4), round(hi, 4)
 
 
 def _percentile(xs, p):
@@ -81,6 +128,34 @@ def _md_table(rows):
     sep = "| " + " | ".join("---" for _ in SUMMARY_COLS) + " |"
     body = ["| " + " | ".join(str(r.get(c, "")) for c in SUMMARY_COLS) + " |" for r in rows]
     return "\n".join([header, sep, *body])
+
+
+def _signed_ci(row, key):
+    """`+0.0312 [0.0101, 0.0533]` for a paired difference, or '' when there isn't one."""
+    if row[key] is None:
+        return ""
+    return f"{row[key]:+.4f} [{row[key + '_lo']:+.4f}, {row[key + '_hi']:+.4f}]"
+
+
+def _forecast_md(rows):
+    """Brier and log scores for the groups that forecast, next to their reference."""
+    rows = [r for r in rows if r.get("forecasts")]
+    if not rows:
+        return ""
+    header = ("| suite | model | forecasts | Brier [95% CI] | log score [95% CI] "
+              "| reference Brier | reference log | Brier vs reference [95% CI] |")
+    sep = "| --- | --- | --- | --- | --- | --- | --- | --- |"
+    body = [
+        f"| {r['suite']} | {r['model']} | {r['forecasts']} "
+        f"| {r['brier']} [{r['brier_lo']}, {r['brier_hi']}] "
+        f"| {r['log_score']} [{r['log_lo']}, {r['log_hi']}] "
+        f"| {_fmt(r['ref_brier'])} | {_fmt(r['ref_log'])} | {_signed_ci(r, 'brier_vs_ref')} |"
+        for r in rows
+    ]
+    note = ("Brier: lower is better, 0.25 is always saying 50%. Log score: higher is better, "
+            "-0.693 is always saying 50%. A negative difference means the forecasts beat "
+            "the reference.")
+    return "\n".join([header, sep, *body, "", note])
 
 
 def _preview(text, limit=200):
@@ -273,6 +348,26 @@ def _html_report(rows, results, stamp):
             "<h2>Tags</h2><table class='summary'><thead><tr>"
             "<th>tag</th><th>model</th><th>tasks</th><th>pass</th>"
             f"</tr></thead><tbody>{trows}</tbody></table>")
+    forecast_rows = [r for r in rows if r.get("forecasts")]
+    forecast_section = ""
+    if forecast_rows:
+        frows = "".join(
+            "<tr>"
+            f"<td>{_esc(r['suite'])}</td><td>{_esc(r['model'])}</td>"
+            f"<td class='num'>{r['forecasts']}</td>"
+            f"<td class='num'>{r['brier']} <span class='ci'>[{r['brier_lo']}–{r['brier_hi']}]</span></td>"
+            f"<td class='num'>{r['log_score']} <span class='ci'>[{r['log_lo']}–{r['log_hi']}]</span></td>"
+            f"<td class='num'>{_fmt(r['ref_brier'])}</td>"
+            f"<td class='num'>{_esc(_signed_ci(r, 'brier_vs_ref'))}</td>"
+            "</tr>" for r in forecast_rows)
+        forecast_section = (
+            "<h2>Forecast scores</h2><table class='summary'><thead><tr>"
+            "<th>suite</th><th>model</th><th>forecasts</th><th>Brier</th><th>log score</th>"
+            "<th>reference Brier</th><th>vs reference</th>"
+            f"</tr></thead><tbody>{frows}</tbody></table>"
+            "<p class='meta'>Brier: lower is better, 0.25 is always saying 50%. Log score: "
+            "higher is better. A negative difference means the forecasts beat the "
+            "reference.</p>")
     tasks = "".join(_task_row_html(r) for r in results)
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -286,6 +381,7 @@ def _html_report(rows, results, stamp):
 <th>suite</th><th>model</th><th>tasks</th><th>pass</th><th>judge</th>
 <th>cost</th><th>judge cost</th><th>p50 s</th><th>p95 s</th>
 </tr></thead><tbody>{summary}</tbody></table>
+{forecast_section}
 {tag_section}
 <h2>Tasks</h2>
 <input id="filter" placeholder="filter tasks (suite, id, model, text)…" oninput="_filter()">
@@ -309,12 +405,15 @@ def write_reports(results, out_dir):
 
     csv_path = out / f"summary-{stamp}.csv"
     with open(csv_path, "w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=SUMMARY_COLS)
+        writer = csv.DictWriter(f, fieldnames=SUMMARY_COLS + FORECAST_COLS)
         writer.writeheader()
         writer.writerows(rows)
 
     md_path = out / f"summary-{stamp}.md"
     sections = [f"# Eval run -- {stamp}", _md_table(rows)]
+    forecasts = _forecast_md(rows)
+    if forecasts:
+        sections += ["## Forecast scores", forecasts]
     tags = _tags_md(results)
     if tags:
         sections += ["## Tags", tags]

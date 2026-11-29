@@ -75,9 +75,12 @@ the report, the HTML dashboard and the per-task transcripts, failures included.
 
 - **Task suites.** Eval cases grouped by capability, defined in plain YAML
   (`suites/*.yaml`). No code needed to add a test.
-- **Two kinds of graders**
-  - *Deterministic*: `exact`, `contains`, `regex`, `json_schema`. Reproducible,
+- **Three kinds of graders**
+  - *Deterministic*: `exact`, `contains`, `regex`, `json_schema`, and `command`, which
+    runs a command on the output (does the generated code compile?). Reproducible,
     free, and safe to run in CI.
+  - *Forecast*: `probability` scores a forecast against the outcome with Brier and log
+    scores, beside a reference forecaster. See [Score forecasts](#score-forecasts).
   - *LLM-as-judge*: a second model (or several, ensembled) scores the output 1-5
     against a rubric, for subjective qualities (faithfulness, tone) that string
     matching can't see.
@@ -221,6 +224,41 @@ The limits:
   secrets, such as an organization id. It isn't written if it contains the value of a
   credential-looking environment variable.
 
+## Score forecasts
+
+*New on `main`, in the next release.* The `probability` grader scores a forecast of a
+yes/no question once its outcome is known, so a suite of resolved questions measures how
+good a forecaster is.
+
+```yaml
+# suites/resolved.yaml
+name: resolved
+models: ["python:forecaster:forecast"]
+tasks:
+  - id: q-1234
+    input: {question: "Will the bill pass the Senate before July 1?"}
+    graders:
+      - {type: probability, outcome: no, reference: 0.18}
+```
+
+The output is a probability that the answer is yes: a number from 0 to 1, a percentage, JSON
+with a `probability` field, or text ending in a line like `Probability: 58%`. Two scores come
+back for each task, and the report gives their means with 95% bootstrap intervals:
+
+- **Brier score**, the squared miss: 0 is perfect, 0.25 is what always saying 50% gets, and
+  lower is better.
+- **Log score**, the log of the probability given to what happened: 0 is perfect, -0.693 is
+  always saying 50%, and it falls fast for a confident miss.
+
+`reference` is another forecast for the same question, such as a prediction community's,
+scored the same way. The report's forecast table puts its scores beside yours, with the
+paired difference and its interval, so "better than the crowd" is a number with error bars.
+A negative difference means your forecasts beat the reference.
+
+A task passes when the output holds a valid probability, or, with `max_brier`, only when
+its Brier score is at or under that. The baseline keeps the mean Brier score, and
+`gatecheck gate --brier-tolerance 0.01` fails a run whose mean rises more than 0.01 above it.
+
 ## Regression gating
 
 ```bash
@@ -231,6 +269,7 @@ gatecheck baseline --name default
 gatecheck gate --name default                 # fails (exit 1) on any pass-rate drop
 gatecheck gate --name default --tolerance 0.1 # allow up to a 10-point drop
 gatecheck gate --only classification --min-pass-rate 0.8
+gatecheck gate --only resolved --brier-tolerance 0.01  # forecasts: Brier may rise 0.01
 ```
 
 In CI (`.github/workflows/evals.yml`) the `test` job always runs the unit tests.
@@ -324,6 +363,11 @@ tasks:
 | `json_schema` | output is valid JSON, optionally matching `schema`         |
 | `llm_judge`   | a judge model scores >= `pass_threshold` against `rubric`  |
 | `pairwise`    | a judge prefers the output over a `reference` in **both** orderings (position-bias-controlled) |
+| `probability` | the output holds a probability (or its Brier score is at most `max_brier`); scored against `outcome`, beside an optional `reference` |
+| `command`     | `command` exits 0, with the output on its stdin, or in a file at `{file}`; `timeout` defaults to 60 seconds |
+
+`command` runs exactly what the suite says, with your environment, like a line in a
+Makefile. A string runs in the shell; a list runs without one.
 
 `llm_judge` takes either a single `judge_model` or a list via `judge_models`;
 with several, each scores independently and the task passes on the **mean**
@@ -385,7 +429,8 @@ graders. Write-up and artifacts: [`docs/example-run/hard-suites.md`](docs/exampl
    SigV4 signing); `__init__.py` holds the registry and the `provider:model`
    id parser.
 5. `gatecheck/graders/`: `deterministic.py` (`exact`, `contains`, `regex`,
-   `json_schema`) and `llm_judge.py` (a second model scores 1-5 against a rubric).
+   `json_schema`), `command.py`, `forecast.py` (`probability`: Brier and log scores),
+   and `llm_judge.py` (a second model scores 1-5 against a rubric).
 6. `gatecheck/report.py` then `gatecheck/gate.py`: aggregation into per-(suite, model)
    summaries, then comparison against a committed baseline.
 7. `gatecheck/pricing.py`: the token-to-USD table and the `$0` fallback.
@@ -412,9 +457,11 @@ rates to a baseline and sets the process exit code.
 - **The verdict rule.** A task passes only if *every* deciding grader passes;
   it's `None` when no grader produced a definite verdict, and `False` on error.
   Pass rate is computed over deciding tasks only.
-- **Two ways the gate fails.** A relative drop below the baseline (beyond an
-  optional `--tolerance`), or falling under an absolute `--min-pass-rate` floor.
-  A (suite, model) with no baseline entry is reported but never fails the gate.
+- **Three ways the gate fails.** A relative drop below the baseline (beyond an
+  optional `--tolerance`), falling under an absolute `--min-pass-rate` floor, or, for
+  a suite that forecasts, a mean Brier score that rises above the baseline's (beyond
+  an optional `--brier-tolerance`). A (suite, model) with no baseline entry is
+  reported but never fails the gate.
 - **Cost model.** Local Ollama models and any model not in the pricing table are
   counted as `$0` rather than guessed. `temperature: 0` keeps runs as
   reproducible as the providers allow.
