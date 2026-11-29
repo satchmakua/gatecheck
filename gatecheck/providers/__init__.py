@@ -6,6 +6,7 @@ from .bedrock import BedrockProvider
 from .gemini import GeminiProvider
 from .ollama import OllamaProvider
 from .openai import OpenAIProvider
+from .python import PythonProvider
 
 _REGISTRY = {
     "ollama": OllamaProvider,
@@ -13,6 +14,7 @@ _REGISTRY = {
     "anthropic": AnthropicProvider,
     "gemini": GeminiProvider,
     "bedrock": BedrockProvider,
+    "python": PythonProvider,  # your own code as the target: python:module.path:function
 }
 
 _cache = {}

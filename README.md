@@ -90,6 +90,10 @@ the report, the HTML dashboard and the per-task transcripts, failures included.
   zero-config, free), **OpenAI**, **Anthropic**, **Google Gemini**, and **Amazon
   Bedrock** (Anthropic models, SigV4-signed). Models are addressed as
   `provider:model`, e.g. `ollama:llama3.1:8b` or `openai:gpt-4o-mini`.
+- **Your application as the target.** `python:module:function` points a suite at your own
+  code, so the whole pipeline is tested with the same tasks, graders and gate.
+- **Record and replay.** `--record` saves every model call a run makes to one file.
+  `--replay` answers them from it, so a gate runs in CI with no keys and no cost.
 
 ## How it fits together
 
@@ -144,9 +148,78 @@ print(reply.text, reply.prompt_tokens, reply.completion_tokens)
 ```
 
 Every call goes through one `httpx.Client`. `gatecheck.set_client(client)` swaps it, for a
-proxy or a client that records traffic (`kinescope.http_client()` from kinescope 0.0.3 or
-later records each call so the run replays offline), and `gatecheck.set_client(None)`
-restores the default.
+proxy or your own transport, and `gatecheck.set_client(None)` restores the default. To
+record a run and replay it offline, see [Record once, gate offline](#record-once-gate-offline).
+
+## Evaluate your application
+
+A model id doesn't have to name a model. `python:module:function` names your own code, so
+a suite tests the whole pipeline: the retrieval, the model calls, and what you do with the
+answers.
+
+```python
+# shop.py
+import gatecheck
+
+def answer(item):
+    return gatecheck.complete("anthropic:claude-haiku-4-5", item["policy"], item["question"]).text
+```
+
+```yaml
+# suites/shop.yaml
+name: shop
+models: ["python:shop:answer"]
+tasks:
+  - id: return-window
+    input:
+      policy: "Returns are accepted within 14 days. Answer in one short sentence."
+      question: "How many days do I have to return an item?"
+    graders:
+      - {type: contains, any_of: ["14"]}
+```
+
+The function gets the task's `input` (any YAML value) or, if there isn't one, its `prompt`.
+It can be `async`, and it can call models with any client. What it returns is the output: a
+string as it is, anything else as JSON. Modules are found in the folder you run from, so
+the project doesn't have to be installed. Everything else works as it does for a model:
+graders, baselines, the gate, the reports. A judge grader needs its own `judge_model`,
+since a function can't judge its own output.
+
+A suite file names code to run, so treat one from someone else the way you'd treat their
+code.
+
+### Record once, gate offline
+
+```bash
+pip install "gatecheck[record]"                         # adds Kinescope; Python 3.11+
+gatecheck baseline --only shop --record runs/shop.zip    # real calls, with your key
+gatecheck gate     --only shop --replay runs/shop.zip    # no key, no network, no cost
+```
+
+`--record` saves every model call the run makes to one file. `--replay` answers those calls
+from the file, so the gate can run on a pull request with no secrets, and a replayed run
+reports no tokens and no cost. That covers everything after the model calls: parsing,
+rules, how answers are combined. A changed prompt is a different request, so the replay
+reports that the recording no longer matches and fails. Record it again.
+
+**What a target costs.** While recording, gatecheck adds up the calls the function made:
+plain (not streamed) chat calls to OpenAI, Anthropic and Gemini, for models in the pricing
+table. Without `--record` it can't see inside your function, so the task reports $0 and
+`--max-cost` can't stop it. The exception is a function that returns the `Completion` from
+`gatecheck.complete()` itself, which is priced by its model.
+
+The limits:
+
+- **Only httpx calls are recorded.** That covers the OpenAI and Anthropic SDKs, litellm and
+  gatecheck's own providers. `requests` and subprocesses aren't seen.
+- **Calls have to happen in the same order each run.** Recorded runs go one task at a time
+  for that reason. A function that makes its own calls in parallel (threads,
+  `asyncio.gather`) can send them in a different order, and then a replay doesn't match.
+- **"No key" means gatecheck's own providers.** If your code checks for a key itself, give
+  it a placeholder value in CI.
+- **The file holds requests and responses as sent**, including headers that aren't
+  secrets, such as an organization id. It isn't written if it contains the value of a
+  credential-looking environment variable.
 
 ## Regression gating
 

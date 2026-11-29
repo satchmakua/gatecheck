@@ -13,6 +13,9 @@ class Completion:
     prompt_tokens: int = 0
     completion_tokens: int = 0
     latency_s: float = 0.0
+    # Set by a provider that knows what the call cost (an application target priced from
+    # its own model calls). When None, the runner prices the tokens by model id.
+    cost_usd: Optional[float] = None
 
 
 @dataclass
@@ -31,13 +34,18 @@ class GradeResult:
 
 @dataclass
 class Task:
-    """A single eval item: a prompt and the graders that judge its output."""
+    """A single eval item: a prompt and the graders that judge its output.
+
+    `input` is for application targets (`python:module:function`): any YAML value, handed
+    to the function as it is. `prompt` is then its JSON text, for reports and graders.
+    """
     id: str
     prompt: str
     system: Optional[str] = None
     graders: list = field(default_factory=list)
     expected: Any = None
     tags: list = field(default_factory=list)
+    input: Any = None
 
 
 @dataclass

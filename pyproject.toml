@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gatecheck"
-version = "0.2.0"
+version = "0.3.0"
 description = "Provider-agnostic LLM evaluation harness: task suites, deterministic + LLM-as-judge graders, regression gating, and cost/latency tracking."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -16,10 +16,12 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# --record / --replay: record a run's model calls and replay them offline.
+record = ['kinescope>=0.0.4; python_version >= "3.11"']
 dev = [
   "pytest>=7.0",
-  # Used by the record/replay test. Kinescope needs Python 3.11; the test skips without it.
-  'kinescope>=0.0.3; python_version >= "3.11"',
+  # The recording tests need Kinescope, which needs Python 3.11; they skip without it.
+  'kinescope>=0.0.4; python_version >= "3.11"',
 ]
 
 [project.scripts]

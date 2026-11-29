@@ -3,6 +3,7 @@
 import os
 import time
 
+from .. import recording
 from ..types import Completion
 from ._http import post_with_retries
 from .base import Provider
@@ -21,7 +22,8 @@ class OpenAIProvider(Provider):
         return bool(self.api_key)
 
     def complete(self, model, messages, options=None):
-        if not self.api_key:
+        api_key = self.api_key or recording.placeholder_key()
+        if not api_key:
             raise RuntimeError("OPENAI_API_KEY is not set")
         body = {"model": model, "messages": messages}
         if options:
@@ -31,7 +33,7 @@ class OpenAIProvider(Provider):
         started = time.time()
         resp = post_with_retries(
             f"{self.base_url}/chat/completions",
-            headers={"Authorization": f"Bearer {self.api_key}"},
+            headers={"Authorization": f"Bearer {api_key}"},
             json=body,
             timeout=self.timeout,
             max_retries=self.max_retries,

@@ -4,6 +4,7 @@ import json
 import statistics
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
+from . import recording
 from .cache import DiskCache
 from .graders import is_deterministic, run_grader
 from .pricing import cost_usd
@@ -30,6 +31,11 @@ def _judge_model_ids(spec, fallback):
     """Judge model id(s) for an llm_judge spec: `judge_models` list, a single
     `judge_model`, or the task's own model as a fallback. Always a list."""
     models = spec.get("judge_models") or spec.get("judge_model") or fallback
+    if not models:
+        raise ValueError(
+            f"a {spec.get('type', 'judge')} grader needs judge_model (or --judge-model) when "
+            "the target is a python: function, which can't judge its own output"
+        )
     return [models] if isinstance(models, str) else list(models)
 
 
@@ -57,21 +63,30 @@ def run_task(suite, task, model_id, default_provider, options,
     # (model, messages, options) call so duplicates aren't paid for twice.
     # Exact when sequential; best-effort under concurrency (the get/set is a
     # check-then-act, so two simultaneous identical misses can both run).
+    # A provider can opt out (an application target does: its code changes between runs).
     comp = None
     key = None
-    if cache is not None:
+    # Both hooks are read from the provider's class, not the instance: a test double made
+    # with unittest.mock answers to every attribute name, and it defines neither.
+    use_cache = cache is not None and getattr(type(provider), "cacheable", True)
+    if use_cache:
         key = (full_id, json.dumps(messages, sort_keys=True),
                json.dumps(options or {}, sort_keys=True))
         comp = cache.get(key)
     cached = comp is not None
     if comp is None:
         try:
-            comp = provider.complete(model, messages, options=options)
+            # A provider that wants the whole task (structured input, not just messages)
+            # defines complete_task; every other provider gets the messages.
+            if getattr(type(provider), "complete_task", None) is not None:
+                comp = provider.complete_task(task, model, messages, options)
+            else:
+                comp = provider.complete(model, messages, options=options)
         except Exception as exc:
             return TaskResult(suite=suite.name, task_id=task.id, model=full_id,
                               system=task.system, prompt=task.prompt,
                               tags=task.tags, error=str(exc))
-        if cache is not None:
+        if use_cache:
             cache[key] = comp
 
     judge_costs = []  # one entry per judge call, summed into the task's cost
@@ -82,7 +97,9 @@ def run_task(suite, task, model_id, default_provider, options,
                 continue
             judge_fns = None
             if spec.get("type") in ("llm_judge", "pairwise"):
-                ids = judge_override or _judge_model_ids(spec, model_id)
+                # The judge defaults to the model under test, unless that is a function.
+                fallback = None if prov_name == "python" else model_id
+                ids = judge_override or _judge_model_ids(spec, fallback)
                 judge_fns = [_make_judge_fn(jid, default_provider, judge_costs.append)
                              for jid in ids]
             grades.append(run_grader(spec, comp.text, judge_fns=judge_fns,
@@ -95,15 +112,20 @@ def run_task(suite, task, model_id, default_provider, options,
                           system=task.system, prompt=task.prompt, output=comp.text,
                           tags=task.tags, error=f"grading failed: {exc}")
 
-    judge_cost = round(sum(judge_costs), 6)
-    if cached:
-        # served from cache: no API call, so no task tokens/cost/latency
+    rec = recording.current()
+    replayed = rec is not None and rec.mode == "replay"
+    # A replay answers every call from the recording, the judge's included: nothing is spent.
+    judge_cost = 0.0 if replayed else round(sum(judge_costs), 6)
+    if cached or replayed:
+        # served from the cache or a recording: no API call, so no task tokens/cost/latency
         prompt_tokens = completion_tokens = 0
         task_cost = latency = 0.0
     else:
         prompt_tokens = comp.prompt_tokens
         completion_tokens = comp.completion_tokens
-        task_cost = cost_usd(full_id, comp.prompt_tokens, comp.completion_tokens)
+        own_cost = getattr(comp, "cost_usd", None)  # a provider that priced the call itself
+        task_cost = (own_cost if own_cost is not None
+                     else cost_usd(full_id, comp.prompt_tokens, comp.completion_tokens))
         latency = comp.latency_s
 
     return TaskResult(
@@ -192,6 +214,9 @@ def run_suites(suites, config, cli_models=None, deterministic_only=False,
     or the model changes the key and forces a real call; editing a grader does
     not (grading re-runs on the cached output).
 
+    While a run is being recorded or replayed (`gatecheck.recording`), tasks run one at a
+    time whatever `workers` says, so the recording replays in the same order.
+
     `max_cost` is an optional USD budget. It's a soft cap: no new task is started
     once cumulative spend has reached the budget. With `workers > 1`, up to
     `workers` tasks may already be in flight when the budget trips, so the
@@ -201,7 +226,14 @@ def run_suites(suites, config, cli_models=None, deterministic_only=False,
     options = config.get("model_options", {})
     default_provider = config.get("default_provider", "ollama")
     workers = max(1, workers)
-    if cache_dir:
+    recorded = recording.current() is not None
+    if recorded:
+        workers = 1  # a recording replays by position, so its calls must keep their order
+    if recorded:
+        # A task answered from the cache makes no call, so it would be missing from the
+        # recording. Recording and replaying do their own skipping of calls.
+        cache_store = None
+    elif cache_dir:
         cache_store = DiskCache(cache_dir)
     elif cache:
         cache_store = {}

@@ -17,6 +17,7 @@ import time
 from datetime import datetime, timezone
 from urllib.parse import quote, urlparse
 
+from .. import recording
 from ..types import Completion
 from ._claude import accepts_sampling
 from ._http import post_with_retries
@@ -98,7 +99,9 @@ class BedrockProvider(Provider):
         return bool(self.access_key and self.secret_key)
 
     def complete(self, model, messages, options=None):
-        if not (self.access_key and self.secret_key):
+        access_key = self.access_key or recording.placeholder_key()
+        secret_key = self.secret_key or recording.placeholder_key()
+        if not (access_key and secret_key):
             raise RuntimeError("AWS credentials are not set "
                                "(AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY)")
         # Bedrock takes the Anthropic Messages format minus `model`; the system
@@ -129,7 +132,7 @@ class BedrockProvider(Provider):
         url = f"{self.base_url}/model/{quote(model, safe='')}/invoke"
         headers = {"content-type": "application/json"}
         headers.update(sigv4_headers(
-            "POST", url, self.region, self.access_key, self.secret_key,
+            "POST", url, self.region, access_key, secret_key,
             body=raw, session_token=self.session_token,
             extra_headers={"content-type": "application/json"}))
 

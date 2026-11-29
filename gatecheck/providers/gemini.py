@@ -3,6 +3,7 @@
 import os
 import time
 
+from .. import recording
 from ..types import Completion
 from ._http import post_with_retries
 from .base import Provider
@@ -22,7 +23,8 @@ class GeminiProvider(Provider):
         return bool(self.api_key)
 
     def complete(self, model, messages, options=None):
-        if not self.api_key:
+        api_key = self.api_key or recording.placeholder_key()
+        if not api_key:
             raise RuntimeError("GEMINI_API_KEY is not set")
         # Gemini takes the system prompt as a separate top-level field and names
         # the assistant role "model" rather than "assistant".
@@ -50,7 +52,7 @@ class GeminiProvider(Provider):
         started = time.time()
         resp = post_with_retries(
             f"{self.base_url}/models/{model}:generateContent",
-            headers={"x-goog-api-key": self.api_key, "content-type": "application/json"},
+            headers={"x-goog-api-key": api_key, "content-type": "application/json"},
             json=body,
             timeout=self.timeout,
             max_retries=self.max_retries,
