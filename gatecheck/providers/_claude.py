@@ -12,6 +12,13 @@ _NO_SAMPLING = re.compile(
 )
 
 
-def accepts_sampling(model):
-    """False for Claude models that reject sampling parameters."""
+def accepts_sampling(model: str) -> bool:
+    """Report whether a Claude model accepts sampling parameters such as `temperature`.
+
+    Args:
+        model: A bare or Bedrock Claude model id.
+
+    Returns:
+        False for the models that reject them with a 400, True otherwise.
+    """
     return not _NO_SAMPLING.search(model)

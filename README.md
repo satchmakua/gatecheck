@@ -471,6 +471,18 @@ rates to a baseline and sets the process exit code.
 Planned work, known limitations and the current status are all in
 [`ROADMAP.md`](ROADMAP.md).
 
+## Development
+
+```bash
+pip install -e ".[dev]"
+pytest
+ruff check .            # style, imports and docstrings (Google convention)
+pydoclint gatecheck     # every docstring matches its function's arguments, returns and errors
+mypy                    # strict type checking
+```
+
+CI runs the same checks on every push and pull request.
+
 ## Layout
 
 ```

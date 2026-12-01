@@ -1,15 +1,13 @@
-"""On-disk completion cache: skip re-calling a model for an unchanged
-(model, messages, options) across runs.
+"""On-disk completion cache: skip re-calling a model for an unchanged call across runs.
 
-One JSON file per key, named by a SHA-256 of the key, in a directory you choose
-(`--cache-dir`). Writes are atomic (write a unique temp file, then `os.replace`)
-so an interrupted run can't leave a half-written entry, and an unreadable or
-corrupt entry is treated as a miss rather than raising. A small in-process layer
-avoids re-reading/re-writing the same key within a run.
+A call is keyed by its (model, messages, options). Each key is one JSON file, named by a
+SHA-256 of the key, in a directory you choose (`--cache-dir`). Writes are atomic (write a
+unique temp file, then `os.replace`) so an interrupted run can't leave a half-written
+entry, and an unreadable or corrupt entry is treated as a miss rather than raising. A small
+in-process layer avoids re-reading/re-writing the same key within a run.
 
-Like the in-memory cache, dedup is best-effort under concurrency (the get/set is
-a check-then-act) and never affects correctness -- only whether a duplicate call
-is avoided.
+Like the in-memory cache, dedup is best-effort under concurrency (the get/set is a
+check-then-act) and never affects correctness -- only whether a duplicate call is avoided.
 """
 
 import hashlib
@@ -24,18 +22,39 @@ from .types import Completion
 # invalidating the cache.
 _FIELDS = ("text", "model", "provider", "prompt_tokens", "completion_tokens", "latency_s")
 
+CacheKey = tuple[str, str, str]
+"""A cache key: (full model id, messages as JSON, options as JSON)."""
+
 
 class DiskCache:
-    def __init__(self, directory):
+    """A completion cache that persists across runs as one JSON file per key.
+
+    Supports `cache.get(key)` and `cache[key] = completion`, like the in-memory dict the
+    runner uses when no directory is given.
+
+    Args:
+        directory: Where the entries live. Created if missing.
+    """
+
+    def __init__(self, directory: str) -> None:
         self.dir = directory
         os.makedirs(directory, exist_ok=True)
-        self._mem = {}  # within-run layer: key -> Completion
+        self._mem: dict[CacheKey, Completion] = {}  # within-run layer
 
-    def _path(self, key):
+    def _path(self, key: CacheKey) -> str:
         digest = hashlib.sha256("\x00".join(key).encode("utf-8")).hexdigest()
         return os.path.join(self.dir, digest + ".json")
 
-    def get(self, key):
+    def get(self, key: CacheKey) -> Completion | None:
+        """Look up a cached completion.
+
+        Args:
+            key: The call's key.
+
+        Returns:
+            The cached completion, or None on a miss. A missing or corrupt entry is a
+            miss, never an error.
+        """
         if key in self._mem:
             return self._mem[key]
         try:
@@ -47,7 +66,7 @@ class DiskCache:
         self._mem[key] = comp
         return comp
 
-    def __setitem__(self, key, comp):
+    def __setitem__(self, key: CacheKey, comp: Completion) -> None:
         self._mem[key] = comp
         record = {k: getattr(comp, k) for k in _FIELDS}
         # keep the key components in the file for debuggability / grep

@@ -16,6 +16,10 @@
 - **The `command` grader** runs a command on the output and passes on exit 0. The output
   goes to its stdin, or to a temporary file whose path replaces `{file}`.
 - `GradeResult` gains `metrics`, a dict of the numbers a grader measured.
+- **Fully typed, and documented in Google style.** Every function has type hints and the
+  package ships a `py.typed` marker, so type checkers see them. Every public function and
+  class has a docstring covering its arguments, return value and errors. CI checks both
+  (Ruff, pydoclint and mypy in strict mode).
 
 ## 0.3.0 (2026-11-28)
 

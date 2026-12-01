@@ -2,22 +2,48 @@
 
 import json
 import statistics
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from collections.abc import Callable
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+from typing import Any, Protocol, cast
 
 from . import recording
-from .cache import DiskCache
+from .cache import CacheKey, DiskCache
 from .graders import is_deterministic, run_grader
+from .graders.llm_judge import JudgeFn
 from .pricing import cost_usd
 from .providers import get_provider, parse_model_id
-from .types import TaskResult
+from .types import Completion, Suite, Task, TaskResult
+
+_Cache = DiskCache | dict[CacheKey, Completion]
 
 
-def _make_judge_fn(judge_model_id, default_provider, on_cost=None):
+class _TaskProvider(Protocol):
+    """A provider that takes the whole task rather than just its messages."""
+
+    def complete_task(self, task: Task, model: str, messages: list[dict[str, str]],
+                      options: dict[str, Any] | None) -> Completion: ...
+
+
+def _make_judge_fn(
+    judge_model_id: str,
+    default_provider: str,
+    on_cost: Callable[[float], None] | None = None,
+) -> JudgeFn:
+    """Wrap a judge model as a function from prompt to reply.
+
+    Args:
+        judge_model_id: The judge's model id.
+        default_provider: The provider to assume when the id has no prefix.
+        on_cost: Called with the USD cost of each judge call.
+
+    Returns:
+        The judge function. It calls the model at temperature 0.
+    """
     prov_name, model = parse_model_id(judge_model_id, default_provider)
     full_id = f"{prov_name}:{model}"
     provider = get_provider(prov_name)
 
-    def judge_fn(prompt):
+    def judge_fn(prompt: str) -> str:
         comp = provider.complete(model, [{"role": "user", "content": prompt}],
                                  options={"temperature": 0})
         if on_cost is not None:
@@ -27,9 +53,20 @@ def _make_judge_fn(judge_model_id, default_provider, on_cost=None):
     return judge_fn
 
 
-def _judge_model_ids(spec, fallback):
-    """Judge model id(s) for an llm_judge spec: `judge_models` list, a single
-    `judge_model`, or the task's own model as a fallback. Always a list."""
+def _judge_model_ids(spec: dict[str, Any], fallback: str | None) -> list[str]:
+    """Pick the judge model id(s) for a judge-backed grader.
+
+    Args:
+        spec: The grader spec: a `judge_models` list or a single `judge_model`.
+        fallback: The model to judge with when the spec names none, or None.
+
+    Returns:
+        The judge ids, always as a list.
+
+    Raises:
+        ValueError: If the spec names no judge and there is no fallback (the target is a
+            `python:` function, which can't judge its own output).
+    """
     models = spec.get("judge_models") or spec.get("judge_model") or fallback
     if not models:
         raise ValueError(
@@ -39,17 +76,57 @@ def _judge_model_ids(spec, fallback):
     return [models] if isinstance(models, str) else list(models)
 
 
-def resolve_models(suite, config, cli_models):
-    """CLI override > suite's own models > config default_models."""
+def resolve_models(
+    suite: Suite, config: dict[str, Any], cli_models: list[str] | None
+) -> list[str]:
+    """Decide which models a suite runs against.
+
+    Args:
+        suite: The suite.
+        config: The loaded config file.
+        cli_models: Models given on the command line, if any.
+
+    Returns:
+        The command line's models if given, else the suite's own, else the config's
+        `default_models`.
+    """
     if cli_models:
         return cli_models
     if suite.models:
         return suite.models
-    return config.get("default_models", [])
+    return cast(list[str], config.get("default_models", []))
 
 
-def run_task(suite, task, model_id, default_provider, options,
-             deterministic_only=False, cache=None, judge_override=None):
+def run_task(
+    suite: Suite,
+    task: Task,
+    model_id: str,
+    default_provider: str,
+    options: dict[str, Any] | None,
+    deterministic_only: bool = False,
+    cache: _Cache | None = None,
+    judge_override: list[str] | None = None,
+) -> TaskResult:
+    """Run one task against one model, grade it, and cost it.
+
+    A failed model call or a failed grader (a judge's network error, say) doesn't raise:
+    it becomes the task's `error`, so one bad task can't abort the run. A task answered
+    from the cache or a replayed recording reports no tokens, cost or latency.
+
+    Args:
+        suite: The task's suite.
+        task: The task.
+        model_id: The model to run, with or without a provider prefix.
+        default_provider: The provider to assume when the id has no prefix.
+        options: Provider options from the config.
+        deterministic_only: Skip graders that need a model in the loop.
+        cache: A completion cache to read and fill, or None. Providers that opt out
+            (`cacheable = False`) never use it.
+        judge_override: Judge model ids that replace every judge-backed grader's own.
+
+    Returns:
+        The task's result.
+    """
     prov_name, model = parse_model_id(model_id, default_provider)
     full_id = f"{prov_name}:{model}"
     provider = get_provider(prov_name)
@@ -64,22 +141,23 @@ def run_task(suite, task, model_id, default_provider, options,
     # Exact when sequential; best-effort under concurrency (the get/set is a
     # check-then-act, so two simultaneous identical misses can both run).
     # A provider can opt out (an application target does: its code changes between runs).
-    comp = None
-    key = None
+    comp: Completion | None = None
+    key: CacheKey | None = None
     # Both hooks are read from the provider's class, not the instance: a test double made
     # with unittest.mock answers to every attribute name, and it defines neither.
     use_cache = cache is not None and getattr(type(provider), "cacheable", True)
     if use_cache:
         key = (full_id, json.dumps(messages, sort_keys=True),
                json.dumps(options or {}, sort_keys=True))
-        comp = cache.get(key)
+        comp = cast(_Cache, cache).get(key)
     cached = comp is not None
     if comp is None:
         try:
             # A provider that wants the whole task (structured input, not just messages)
             # defines complete_task; every other provider gets the messages.
             if getattr(type(provider), "complete_task", None) is not None:
-                comp = provider.complete_task(task, model, messages, options)
+                comp = cast(_TaskProvider, provider).complete_task(task, model, messages,
+                                                                   options)
             else:
                 comp = provider.complete(model, messages, options=options)
         except Exception as exc:
@@ -87,9 +165,9 @@ def run_task(suite, task, model_id, default_provider, options,
                               system=task.system, prompt=task.prompt,
                               tags=task.tags, error=str(exc))
         if use_cache:
-            cache[key] = comp
+            cast(_Cache, cache)[cast(CacheKey, key)] = comp
 
-    judge_costs = []  # one entry per judge call, summed into the task's cost
+    judge_costs: list[float] = []  # one entry per judge call, summed into the task's cost
     grades = []
     try:
         for spec in task.graders:
@@ -146,16 +224,37 @@ def run_task(suite, task, model_id, default_provider, options,
     )
 
 
-def _run_task_sampled(suite, task, model_id, default_provider, options,
-                      deterministic_only, repeat, cache=None, judge_override=None):
-    """Run one task `repeat` times; collapse to a single majority-vote result.
+def _run_task_sampled(
+    suite: Suite,
+    task: Task,
+    model_id: str,
+    default_provider: str,
+    options: dict[str, Any] | None,
+    deterministic_only: bool,
+    repeat: int,
+    cache: _Cache | None = None,
+    judge_override: list[str] | None = None,
+) -> TaskResult:
+    """Run one task `repeat` times and collapse the runs to one majority-vote result.
 
-    `repeat == 1` returns the single run unchanged. Otherwise the runs are
-    summed (tokens, cost), averaged (latency), and voted (`pass_fraction`), with
-    the first run's input/output kept as a representative sample.
+    The runs are summed (tokens, cost), averaged (latency) and voted (`pass_fraction`),
+    with the first run's input and output kept as a representative sample. The cache is
+    bypassed when `repeat > 1`: repeated sampling has to make real calls to measure
+    variance, not replay one cached answer.
 
-    The cache is bypassed when `repeat > 1`: repeated sampling has to make real
-    calls to measure variance, not replay one cached answer.
+    Args:
+        suite: The task's suite.
+        task: The task.
+        model_id: The model to run.
+        default_provider: The provider to assume when the id has no prefix.
+        options: Provider options from the config.
+        deterministic_only: Skip graders that need a model in the loop.
+        repeat: How many times to run the task.
+        cache: A completion cache, used only when `repeat == 1`.
+        judge_override: Judge model ids that replace every grader's own.
+
+    Returns:
+        The single run unchanged when `repeat == 1`, otherwise the combined result.
     """
     run_cache = cache if repeat == 1 else None
     runs = [run_task(suite, task, model_id, default_provider, options,
@@ -186,42 +285,50 @@ def _run_task_sampled(suite, task, model_id, default_provider, options,
     )
 
 
-def run_suites(suites, config, cli_models=None, deterministic_only=False,
-               max_cost=None, workers=1, repeat=1, cache=False, judge_model=None,
-               cache_dir=None):
-    """Run every (suite, model, task) and collect results.
+def run_suites(
+    suites: list[Suite],
+    config: dict[str, Any],
+    cli_models: list[str] | None = None,
+    deterministic_only: bool = False,
+    max_cost: float | None = None,
+    workers: int = 1,
+    repeat: int = 1,
+    cache: bool = False,
+    judge_model: list[str] | None = None,
+    cache_dir: str | None = None,
+) -> list[TaskResult]:
+    """Run every (suite, model, task) and collect the results.
 
-    `workers` runs that many tasks in parallel (default 1 = sequential). Each
-    task is one HTTP call, so this is I/O-bound and parallelizes well; results
-    are returned in suite/model/task order regardless of completion order.
+    Each task is one HTTP call, so the work is I/O-bound and parallelizes well; results
+    come back in suite/model/task order whatever order they finish in. While a run is
+    being recorded or replayed (`gatecheck.recording`), tasks run one at a time whatever
+    `workers` says, so the recording replays in the same order, and the cache is off.
 
-    `judge_model` (a list of `provider:model` ids) overrides the judge for every
-    `llm_judge` grader in the run, without editing the suite YAML -- so the same
-    outputs can be re-graded by a stronger judge. Judge quality dominates on
-    nuanced rubrics; a weak judge produces unreliable verdicts.
+    Args:
+        suites: The suites to run.
+        config: The loaded config: `model_options`, `default_provider` and
+            `default_models` are read.
+        cli_models: Models that override every suite's own.
+        deterministic_only: Skip graders that need a model in the loop.
+        max_cost: A soft USD budget: no new task starts once spending reaches it. With
+            `workers > 1`, up to `workers` tasks may already be in flight when it trips,
+            so the overshoot grows with the worker count. Free (local) models never trip
+            it.
+        workers: How many tasks run in parallel (1 = sequential).
+        repeat: Runs per task; the verdict is a majority vote and `pass_fraction` shows
+            the variance.
+        cache: Reuse identical (model, messages, options) completions within the run, so
+            duplicates aren't paid for twice. Bypassed when `repeat > 1`. Exact when
+            sequential; best-effort with `workers > 1`.
+        judge_model: Judge model ids that override every judge-backed grader's own, so the
+            same outputs can be re-graded by a stronger judge without editing the suite.
+        cache_dir: Persist the cache to this folder instead, so an unchanged task is
+            skipped across runs (and reports $0). Changing a task's prompt or system or
+            the model forces a real call; changing a grader doesn't (grading re-runs on
+            the cached output).
 
-    `repeat` runs each task that many times and collapses the runs into one
-    majority-vote verdict plus a `pass_fraction`, for measuring variance.
-
-    `cache` (bool) memoizes identical (model, messages, options) completions for
-    the duration of the run, so duplicate calls aren't paid for twice. Bypassed
-    under `repeat > 1`. Dedup is exact when sequential; under `workers > 1` it's
-    best-effort (two identical calls launched at the same instant may both run).
-
-    `cache_dir` (path) persists that cache to disk instead of memory, so an
-    unchanged task is skipped across runs (a cached task reports $0 and ~0
-    latency -- it was paid for in an earlier run). Editing a task's prompt/system
-    or the model changes the key and forces a real call; editing a grader does
-    not (grading re-runs on the cached output).
-
-    While a run is being recorded or replayed (`gatecheck.recording`), tasks run one at a
-    time whatever `workers` says, so the recording replays in the same order.
-
-    `max_cost` is an optional USD budget. It's a soft cap: no new task is started
-    once cumulative spend has reached the budget. With `workers > 1`, up to
-    `workers` tasks may already be in flight when the budget trips, so the
-    overshoot bound grows with the worker count. Free (local) models never trip
-    it.
+    Returns:
+        One result per task that ran, in order. Tasks skipped by the budget are absent.
     """
     options = config.get("model_options", {})
     default_provider = config.get("default_provider", "ollama")
@@ -229,6 +336,7 @@ def run_suites(suites, config, cli_models=None, deterministic_only=False,
     recorded = recording.current() is not None
     if recorded:
         workers = 1  # a recording replays by position, so its calls must keep their order
+    cache_store: _Cache | None
     if recorded:
         # A task answered from the cache makes no call, so it would be missing from the
         # recording. Recording and replaying do their own skipping of calls.
@@ -246,18 +354,18 @@ def run_suites(suites, config, cli_models=None, deterministic_only=False,
             for model_id in resolve_models(suite, config, cli_models)
             for task in suite.tasks]
 
-    results = [None] * len(work)
+    results: list[TaskResult | None] = [None] * len(work)
     total_cost = 0.0
     next_idx = 0
     announced_budget = False
 
-    def over_budget():
+    def over_budget() -> bool:
         return max_cost is not None and total_cost >= max_cost
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        pending = {}  # future -> result index
+        pending: dict[Future[TaskResult], int] = {}  # future -> result index
 
-        def submit_ready():
+        def submit_ready() -> None:
             nonlocal next_idx
             while len(pending) < workers and next_idx < len(work) and not over_budget():
                 suite, model_id, task = work[next_idx]

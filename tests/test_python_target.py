@@ -3,9 +3,9 @@
 import json
 
 import pytest
+import targets_for_tests as targets
 
 import gatecheck
-import targets_for_tests as targets
 from gatecheck.runner import run_suites
 from gatecheck.suite import load_suites
 from gatecheck.types import Suite, Task

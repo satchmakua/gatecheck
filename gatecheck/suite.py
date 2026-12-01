@@ -2,26 +2,44 @@
 
 import json
 from pathlib import Path
+from typing import Any, cast
 
 import yaml
 
 from .types import Suite, Task
 
 
-def _prompt(task):
-    """A task's prompt: its own, or the JSON text of its structured `input`."""
+def _prompt(task: dict[str, Any]) -> str:
+    """Return a task's prompt: its own, or the JSON text of its structured `input`.
+
+    Args:
+        task: The task as read from YAML.
+
+    Returns:
+        The prompt text.
+
+    Raises:
+        ValueError: If the task has neither a prompt nor an input.
+    """
     if task.get("prompt") is not None:
-        return task["prompt"]
+        return cast(str, task["prompt"])
     if "input" in task:
         # default=str: YAML reads a bare date as a date, which JSON has no word for.
         return json.dumps(task["input"], default=str, ensure_ascii=False)
     raise ValueError(f"task {task.get('id', '?')!r} needs a prompt or an input")
 
 
-def load_suites(path, only=None):
-    """Load one suite file or every *.yaml in a directory.
+def load_suites(path: str | Path, only: list[str] | None = None) -> list[Suite]:
+    """Load one suite file, or every `*.yaml` file in a directory.
 
-    `only` optionally restricts to suites whose name is in the given list.
+    Suite-level tags are added to every task's own tags.
+
+    Args:
+        path: A suite file or a directory of them.
+        only: If given, keep only suites whose name is in this list.
+
+    Returns:
+        The suites, in file-name order.
     """
     p = Path(path)
     files = [p] if p.is_file() else sorted(p.glob("*.yaml"))

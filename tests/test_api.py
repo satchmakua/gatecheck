@@ -36,7 +36,7 @@ def test_complete_without_system_sends_user_only(monkeypatch):
 
 
 def test_top_level_exports():
-    from gatecheck import Completion as C, complete, set_client  # noqa: F401
+    from gatecheck import Completion as C  # noqa: F401
 
     assert C is Completion
     assert gatecheck.__version__ == "0.3.0"

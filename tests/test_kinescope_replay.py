@@ -12,14 +12,14 @@ import pytest
 # Python 3.11, so on 3.10 it isn't installed and this module is skipped.
 kinescope = pytest.importorskip("kinescope", minversion="0.0.3")
 
+from test_e2e import StubServer, _openai_body  # noqa: E402
+
 from gatecheck import runner as runner_mod  # noqa: E402
 from gatecheck import set_client  # noqa: E402
 from gatecheck.providers.openai import OpenAIProvider  # noqa: E402
 from gatecheck.report import summarize  # noqa: E402
 from gatecheck.runner import run_suites  # noqa: E402
 from gatecheck.types import Suite, Task  # noqa: E402
-
-from test_e2e import StubServer, _openai_body  # noqa: E402
 
 CONFIG = {"default_provider": "ollama", "model_options": {}}
 
