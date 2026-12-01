@@ -3,7 +3,9 @@
 
 import argparse
 import sys
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any, cast
 
 import yaml
 
@@ -13,14 +15,28 @@ from .gate import save_baseline
 from .report import write_reports
 from .runner import run_suites
 from .suite import load_suites
+from .types import TaskResult
 
 
-def _load_config(path):
+def _load_config(path: str) -> dict[str, Any]:
+    """Read the YAML config file.
+
+    Args:
+        path: The config file.
+
+    Returns:
+        Its contents, or an empty config when the file doesn't exist.
+    """
     p = Path(path)
-    return yaml.safe_load(p.read_text()) if p.exists() else {}
+    return cast(dict[str, Any], yaml.safe_load(p.read_text()) if p.exists() else {})
 
 
-def _add_common(ap):
+def _add_common(ap: argparse.ArgumentParser) -> None:
+    """Add the options every subcommand shares.
+
+    Args:
+        ap: The subcommand's parser.
+    """
     ap.add_argument("--suites", default="suites", help="suite file or directory")
     ap.add_argument("--config", default="gatecheck.config.yaml")
     ap.add_argument("--models", nargs="*", help="override models (provider:model ...)")
@@ -50,14 +66,26 @@ def _add_common(ap):
                                "no key, no cost")
 
 
-def _run_recorded(args, run):
-    """Run under --record / --replay. Returns (results, problems).
+def _run_recorded(
+    args: argparse.Namespace, run: Callable[[], list[TaskResult]]
+) -> tuple[list[TaskResult], list[str]]:
+    """Run under --record or --replay.
 
-    `problems` are reasons the command must fail even though it produced results: a replay
-    that no longer matches its recording, or a recording that could not be written.
+    Args:
+        args: The parsed command line; `record` or `replay` names the bundle.
+        run: Runs the suites and returns the results.
+
+    Returns:
+        The results, and the problems: reasons the command must fail even though it
+        produced results (a replay that no longer matches its recording, or a recording
+        that could not be written).
+
+    Raises:
+        Exception: Whatever the run raised, when the run itself failed (or Kinescope is
+            missing) rather than only the writing of the recording.
     """
-    results = None
-    problems = []
+    results: list[TaskResult] | None = None
+    problems: list[str] = []
     try:
         if args.record:
             if args.concurrency > 1:
@@ -88,7 +116,15 @@ def _run_recorded(args, run):
     return results, problems
 
 
-def _text_table(rows):
+def _text_table(rows: list[dict[str, Any]]) -> str:
+    """Render summary rows as fixed-width text for the terminal.
+
+    Args:
+        rows: Rows from `report.summarize`.
+
+    Returns:
+        One line per (suite, model), plus a forecast line where it forecasts.
+    """
     if not rows:
         return "(no results)"
     lines = []
@@ -110,7 +146,16 @@ def _text_table(rows):
     return "\n".join(lines)
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
+    """Run the `gatecheck` command line.
+
+    Args:
+        argv: The arguments, without the program name; defaults to `sys.argv[1:]`.
+
+    Returns:
+        The exit code: 0 on success, 1 on a failed gate, a run with problems, or no suites
+        found, and 2 when recording is unavailable or the recording is bad.
+    """
     parser = argparse.ArgumentParser(prog="gatecheck", description="LLM eval harness")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
@@ -141,7 +186,7 @@ def main(argv=None):
         print("no suites found")
         return 1
 
-    def run():
+    def run() -> list[TaskResult]:
         return run_suites(
             suites, config,
             cli_models=args.models,
@@ -154,7 +199,7 @@ def main(argv=None):
             cache_dir=args.cache_dir,
         )
 
-    problems = []
+    problems: list[str] = []
     if args.record or args.replay:
         try:
             results, problems = _run_recorded(args, run)
@@ -166,7 +211,7 @@ def main(argv=None):
     # A replay that diverged didn't measure this code against the recording it claims to.
     diverged = bool(problems) and bool(args.replay)
 
-    def finish(code):
+    def finish(code: int) -> int:
         if problems:
             print("\n" + "\n".join(problems))
             return 1

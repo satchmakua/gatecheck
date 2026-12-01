@@ -21,8 +21,11 @@ import os
 import shutil
 import tempfile
 import zipfile
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from types import ModuleType
+from typing import Any, cast
 
 from .pricing import cost_usd
 
@@ -32,7 +35,7 @@ MIN_KINESCOPE = (0, 0, 4)
 _PROVIDERS = {"openai": "openai", "anthropic": "anthropic", "gcp.gemini": "gemini",
               "ollama": "ollama"}
 
-_current = None
+_current: "Recording | None" = None
 
 
 class RecordingUnavailable(RuntimeError):
@@ -45,14 +48,31 @@ class BadRecording(RuntimeError):
 
 @dataclass
 class Usage:
-    """What the model calls in a stretch of a recording added up to."""
+    """What the model calls in a stretch of a recording added up to.
+
+    Attributes:
+        prompt_tokens: Input tokens across the calls.
+        completion_tokens: Output tokens across the calls.
+        cost_usd: USD cost of the calls, for the models `pricing.PRICING` knows.
+        calls: How many model calls there were.
+    """
+
     prompt_tokens: int = 0
     completion_tokens: int = 0
     cost_usd: float = 0.0
     calls: int = 0
 
 
-def _kinescope():
+def _kinescope() -> ModuleType:
+    """Import Kinescope, checking it is new enough.
+
+    Returns:
+        The `kinescope` module.
+
+    Raises:
+        RecordingUnavailable: If Kinescope isn't installed or is older than
+            `MIN_KINESCOPE`.
+    """
     try:
         import kinescope
     except ImportError as exc:
@@ -66,33 +86,48 @@ def _kinescope():
             f"recording needs Kinescope {wanted} or later (found {kinescope.__version__}): "
             'pip install -U "gatecheck[record]"'
         )
-    return kinescope
+    return cast(ModuleType, kinescope)
 
 
 class Recording:
-    """A run being recorded or replayed."""
+    """A run being recorded or replayed.
 
-    def __init__(self, session, mode):
+    Args:
+        session: The Kinescope session doing the recording or replay. (Kinescope is an
+            optional dependency, so its session type isn't imported here.)
+        mode: "record" or "replay".
+    """
+
+    def __init__(self, session: Any, mode: str) -> None:
         self._session = session
         self.mode = mode  # "record" or "replay"
 
     @property
-    def run_id(self):
-        return self._session.run_id
+    def run_id(self) -> str:
+        """The Kinescope run id of the recording."""
+        return cast(str, self._session.run_id)
 
     @property
-    def divergences(self):
+    def divergences(self) -> list[dict[str, Any]]:
         """Where a replay stopped matching its recording. Always empty while recording."""
         return list(self._session.divergences) if self.mode == "replay" else []
 
-    def mark(self):
-        """A position in the recording, to measure usage from with `usage_since`."""
+    def mark(self) -> int:
+        """Mark the current position in the recording.
+
+        Returns:
+            A position to measure usage from with `usage_since`.
+        """
         return len(self._session.events) if self.mode == "record" else 0
 
-    def usage_since(self, mark):
-        """Tokens and cost of the calls recorded since `mark`.
+    def usage_since(self, mark: int) -> Usage:
+        """Add up the tokens and cost of the calls recorded since `mark`.
 
-        A replayed run made no calls, so its usage is zero.
+        Args:
+            mark: A position from `mark()`.
+
+        Returns:
+            The usage. A replayed run made no calls, so its usage is zero.
         """
         usage = Usage()
         if self.mode != "record":
@@ -114,23 +149,42 @@ class Recording:
         return usage
 
 
-def current():
-    """The recording in progress, or None."""
+
+def current() -> Recording | None:
+    """Return the recording in progress.
+
+    Returns:
+        The recording or replay running now, or None.
+    """
     return _current
 
 
-def placeholder_key():
-    """A stand-in API key while a run is being replayed, otherwise None.
+def placeholder_key() -> str | None:
+    """Return a stand-in API key while a run is being replayed.
 
     A replay sends nothing, so it must work where there are no secrets (CI on a pull
     request). Providers refuse to build a request without a key, so during a replay they
     are handed this instead. Headers aren't part of what a recording matches on.
+
+    Returns:
+        The placeholder during a replay, otherwise None.
     """
     return "replayed-no-key" if _current is not None and _current.mode == "replay" else None
 
 
 @contextlib.contextmanager
-def _active(recording):
+def _active(recording: Recording) -> Iterator[Recording]:
+    """Make `recording` the current one for the duration of the block.
+
+    Args:
+        recording: The recording to make current.
+
+    Yields:
+        The same recording.
+
+    Raises:
+        RuntimeError: If another run is already being recorded or replayed.
+    """
     global _current
     if _current is not None:
         raise RuntimeError("a run is already being recorded or replayed")
@@ -141,8 +195,13 @@ def _active(recording):
         _current = None
 
 
-def _discard(store, workdir):
-    """Close the working store and remove it. The bundle, if one was written, is the record."""
+def _discard(store: Any, workdir: str) -> None:
+    """Close the working store and remove it. The bundle, if one was written, is the record.
+
+    Args:
+        store: The Kinescope store to close.
+        workdir: The temporary folder holding it.
+    """
     db = getattr(store, "db", None)
     if db is not None:
         with contextlib.suppress(Exception):
@@ -151,13 +210,24 @@ def _discard(store, workdir):
 
 
 @contextlib.contextmanager
-def record(path, label="gatecheck"):
-    """Record every httpx call made in the block; write the bundle to `path` afterwards.
+def record(path: str | Path, label: str = "gatecheck") -> Iterator[Recording]:
+    """Record every httpx call made in the block, then write the bundle to `path`.
 
     The bundle is written only if the block finishes without an error. Kinescope refuses to
     write one that contains the value of a credential-looking environment variable
     (`kinescope.SecretLeakError`). In that case nothing is left at `path`: a file from an
     earlier run is removed too, so it can't be mistaken for a recording of this one.
+
+    Args:
+        path: Where to write the bundle. Parent folders are created.
+        label: The name Kinescope gives the recorded run.
+
+    Yields:
+        The recording in progress.
+
+    Raises:
+        BaseException: Whatever writing the bundle raised (`kinescope.SecretLeakError`,
+            say), after the partial file and any earlier one at `path` are removed.
     """
     kinescope = _kinescope()
     from kinescope.store.local import LocalStore
@@ -183,12 +253,21 @@ def record(path, label="gatecheck"):
 
 
 @contextlib.contextmanager
-def replay(path):
+def replay(path: str | Path) -> Iterator[Recording]:
     """Answer every httpx call in the block from the bundle at `path`. Nothing goes out.
 
     Every httpx client is routed through the recording whether or not the bundle was made
     that way, so a bundle recorded by hand with `kinescope.http_client()` replays offline
-    too. Raises `BadRecording` if the file is missing or isn't a bundle.
+    too.
+
+    Args:
+        path: The bundle to replay.
+
+    Yields:
+        The replay in progress; read its `divergences` after the block.
+
+    Raises:
+        BadRecording: If the file is missing or isn't a bundle.
     """
     kinescope = _kinescope()
     from kinescope.store.local import LocalStore

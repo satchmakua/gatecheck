@@ -9,6 +9,9 @@ import statistics
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
+from typing import Any
+
+from .types import GradeResult, TaskResult
 
 SUMMARY_COLS = ["suite", "model", "tasks", "passed", "pass_rate",
                 "pass_rate_lo", "pass_rate_hi", "mean_judge",
@@ -27,8 +30,18 @@ FORECAST_COLS = ["forecasts", "brier", "brier_lo", "brier_hi",
 BOOTSTRAP_RESAMPLES = 2000
 
 
-def summarize(results):
-    groups = {}
+def summarize(results: list[TaskResult]) -> list[dict[str, Any]]:
+    """Aggregate results into one summary row per (suite, model).
+
+    Args:
+        results: Task results from a run.
+
+    Returns:
+        One row per (suite, model), sorted, with the `SUMMARY_COLS` and `FORECAST_COLS`
+        keys: pass rate with its Wilson 95% interval, mean judge score, tokens, cost and
+        latency percentiles. A value is None where nothing was measured.
+    """
+    groups: dict[tuple[str, str], list[TaskResult]] = {}
     for r in results:
         groups.setdefault((r.suite, r.model), []).append(r)
 
@@ -60,11 +73,19 @@ def summarize(results):
     return rows
 
 
-def _forecast_scores(results):
-    """Mean Brier and log scores over a group's scored forecasts, with 95% intervals."""
+def _forecast_scores(results: list[TaskResult]) -> dict[str, Any]:
+    """Compute mean Brier and log scores over a group's scored forecasts.
+
+    Args:
+        results: One (suite, model) group's results.
+
+    Returns:
+        The `FORECAST_COLS` values, each mean with a 95% bootstrap interval; all None
+        when the group has no scored forecasts.
+    """
     scored = [g.metrics for r in results if not r.error for g in r.grades
               if g.grader == "probability" and "brier" in g.metrics]
-    row = dict.fromkeys(FORECAST_COLS)
+    row: dict[str, Any] = dict.fromkeys(FORECAST_COLS)
     if not scored:
         return row
     row["forecasts"] = len(scored)
@@ -80,10 +101,19 @@ def _forecast_scores(results):
     return row
 
 
-def _mean_ci(xs, resamples=BOOTSTRAP_RESAMPLES):
-    """The mean and a 95% percentile-bootstrap interval, rounded to 4 places.
+def _mean_ci(
+    xs: list[float], resamples: int = BOOTSTRAP_RESAMPLES
+) -> tuple[float, float, float]:
+    """Compute a mean and its 95% percentile-bootstrap interval.
 
     The resampling is seeded, so the same scores always give the same interval.
+
+    Args:
+        xs: The values; at least one.
+        resamples: Bootstrap resamples to draw.
+
+    Returns:
+        The mean, the interval's low end and its high end, rounded to 4 places.
     """
     mean = statistics.mean(xs)
     rng = random.Random(0)
@@ -94,7 +124,16 @@ def _mean_ci(xs, resamples=BOOTSTRAP_RESAMPLES):
     return round(mean, 4), round(lo, 4), round(hi, 4)
 
 
-def _percentile(xs, p):
+def _percentile(xs: list[float], p: float) -> float:
+    """Compute a percentile by linear interpolation between closest ranks.
+
+    Args:
+        xs: The values.
+        p: The percentile, from 0 to 100.
+
+    Returns:
+        The percentile, or 0.0 for no values.
+    """
     if not xs:
         return 0.0
     s = sorted(xs)
@@ -105,12 +144,20 @@ def _percentile(xs, p):
     return s[lo]
 
 
-def _wilson(successes, n, z=1.96):
-    """Wilson score interval for a binomial proportion (95% by default).
+def _wilson(successes: int, n: int, z: float = 1.96) -> tuple[float | None, float | None]:
+    """Compute the Wilson score interval for a binomial proportion (95% by default).
 
     More honest than the normal approximation at small n and extreme rates --
     e.g. 1/1 gives roughly (0.21, 1.0), a useful "don't trust this yet" signal.
-    Returns (low, high) rounded, or (None, None) when there are no trials.
+
+    Args:
+        successes: How many passed.
+        n: How many were decided.
+        z: The normal quantile for the confidence level.
+
+    Returns:
+        The interval's low and high ends rounded to 4 places, or (None, None) when there
+        are no trials.
     """
     if n == 0:
         return None, None
@@ -121,7 +168,15 @@ def _wilson(successes, n, z=1.96):
     return round(max(0.0, center - half), 4), round(min(1.0, center + half), 4)
 
 
-def _md_table(rows):
+def _md_table(rows: list[dict[str, Any]]) -> str:
+    """Render summary rows as a Markdown table.
+
+    Args:
+        rows: Rows from `summarize`.
+
+    Returns:
+        The table, or a placeholder line when there are no rows.
+    """
     if not rows:
         return "_no results_"
     header = "| " + " | ".join(SUMMARY_COLS) + " |"
@@ -130,15 +185,30 @@ def _md_table(rows):
     return "\n".join([header, sep, *body])
 
 
-def _signed_ci(row, key):
-    """`+0.0312 [0.0101, 0.0533]` for a paired difference, or '' when there isn't one."""
+def _signed_ci(row: dict[str, Any], key: str) -> str:
+    """Format a paired difference with its interval, like `+0.0312 [+0.0101, +0.0533]`.
+
+    Args:
+        row: A summary row.
+        key: The difference's column; `<key>_lo` and `<key>_hi` hold its interval.
+
+    Returns:
+        The formatted difference, or "" when there isn't one.
+    """
     if row[key] is None:
         return ""
     return f"{row[key]:+.4f} [{row[key + '_lo']:+.4f}, {row[key + '_hi']:+.4f}]"
 
 
-def _forecast_md(rows):
-    """Brier and log scores for the groups that forecast, next to their reference."""
+def _forecast_md(rows: list[dict[str, Any]]) -> str:
+    """Render Brier and log scores for the groups that forecast, next to their reference.
+
+    Args:
+        rows: Rows from `summarize`.
+
+    Returns:
+        A Markdown table with a note on reading it, or "" when no group forecasts.
+    """
     rows = [r for r in rows if r.get("forecasts")]
     if not rows:
         return ""
@@ -158,14 +228,30 @@ def _forecast_md(rows):
     return "\n".join([header, sep, *body, "", note])
 
 
-def _preview(text, limit=200):
-    """A single-line, length-bounded preview of (possibly multi-line) text."""
+def _preview(text: object, limit: int = 200) -> str:
+    """Make a single-line, length-bounded preview of (possibly multi-line) text.
+
+    Args:
+        text: The text; anything else is converted with `str()`.
+        limit: The most characters to keep before adding "...".
+
+    Returns:
+        The preview, with runs of whitespace collapsed to single spaces.
+    """
     s = " ".join(str(text).split())
     return s if len(s) <= limit else s[:limit] + "..."
 
 
-def _failures_md(results, max_items=50):
-    """Per-task detail for everything that didn't pass -- the actionable part."""
+def _failures_md(results: list[TaskResult], max_items: int = 50) -> str:
+    """Render per-task detail for everything that didn't pass -- the actionable part.
+
+    Args:
+        results: Task results from a run.
+        max_items: The most failures to show; the rest are counted.
+
+    Returns:
+        Markdown blocks, one per failing task.
+    """
     failed = [r for r in results if r.verdict is False]
     if not failed:
         return "All graded tasks passed."
@@ -189,8 +275,15 @@ def _failures_md(results, max_items=50):
     return "\n\n".join(blocks)
 
 
-def _flaky_md(results):
-    """Tasks whose pass/fail flipped across repeated samples (with --repeat > 1)."""
+def _flaky_md(results: list[TaskResult]) -> str:
+    """List tasks whose pass/fail flipped across repeated samples (with --repeat > 1).
+
+    Args:
+        results: Task results from a run.
+
+    Returns:
+        A Markdown list, or "" when nothing was flaky.
+    """
     flaky = [r for r in results
              if r.samples > 1 and r.pass_fraction is not None
              and 0.0 < r.pass_fraction < 1.0]
@@ -201,12 +294,19 @@ def _flaky_md(results):
     )
 
 
-def _tag_rows(results):
-    """Pass rates grouped by (tag, model) -- a cross-suite capability view.
+def _tag_rows(results: list[TaskResult]) -> list[dict[str, Any]]:
+    """Group pass rates by (tag, model) -- a cross-suite capability view.
 
-    A task with several tags contributes to each. Empty until tasks are tagged.
+    A task with several tags contributes to each.
+
+    Args:
+        results: Task results from a run.
+
+    Returns:
+        One row per (tag, model) with its pass rate and Wilson interval; empty until
+        tasks are tagged.
     """
-    groups = {}
+    groups: dict[tuple[str, str], list[TaskResult]] = {}
     for r in results:
         for tag in r.tags:
             groups.setdefault((tag, r.model), []).append(r)
@@ -223,7 +323,15 @@ def _tag_rows(results):
     return rows
 
 
-def _tags_md(results):
+def _tags_md(results: list[TaskResult]) -> str:
+    """Render the per-tag pass rates as a Markdown table.
+
+    Args:
+        results: Task results from a run.
+
+    Returns:
+        The table, or "" when no task is tagged.
+    """
     rows = _tag_rows(results)
     if not rows:
         return ""
@@ -275,28 +383,28 @@ function _filter() {
 }
 """
 
-_VERDICT = {True: ("PASS", "pass"), False: ("FAIL", "fail"), None: ("—", "na")}
+_VERDICT: dict[bool | None, tuple[str, str]] = {True: ("PASS", "pass"), False: ("FAIL", "fail"), None: ("—", "na")}
 
 
-def _esc(value):
+def _esc(value: object) -> str:
     return html.escape(str(value), quote=True)
 
 
-def _fmt(value):
+def _fmt(value: Any) -> Any:
     return "" if value is None else value
 
 
-def _pass_cell(row):
+def _pass_cell(row: dict[str, Any]) -> str:
     pr = row["pass_rate"]
     if pr is None:
         return "—"
     return f"{pr} <span class='ci'>[{row['pass_rate_lo']}–{row['pass_rate_hi']}]</span>"
 
 
-def _grades_html(grades):
+def _grades_html(grades: list[GradeResult]) -> str:
     if not grades:
         return "<span class='na'>—</span>"
-    cls = {True: "pass", False: "fail", None: "na"}
+    cls: dict[bool | None, str] = {True: "pass", False: "fail", None: "na"}
     items = []
     for g in grades:
         score = f" ({g.score})" if g.score is not None else ""
@@ -305,7 +413,7 @@ def _grades_html(grades):
     return "<ul class='grades'>" + "".join(items) + "</ul>"
 
 
-def _task_row_html(r):
+def _task_row_html(r: TaskResult) -> str:
     label, cls = _VERDICT[r.verdict]
     body = _esc(r.error) if r.error else _esc(_preview(r.output, 300))
     meta = ""
@@ -323,7 +431,17 @@ def _task_row_html(r):
     )
 
 
-def _html_report(rows, results, stamp):
+def _html_report(rows: list[dict[str, Any]], results: list[TaskResult], stamp: str) -> str:
+    """Render the self-contained HTML dashboard for a run.
+
+    Args:
+        rows: Rows from `summarize`.
+        results: Task results from the run.
+        stamp: The run's timestamp, for the title.
+
+    Returns:
+        The page, with inline CSS and JS and every model-derived value escaped.
+    """
     summary = "".join(
         "<tr>"
         f"<td>{_esc(r['suite'])}</td><td>{_esc(r['model'])}</td>"
@@ -393,7 +511,21 @@ def _html_report(rows, results, stamp):
 """
 
 
-def write_reports(results, out_dir):
+def write_reports(results: list[TaskResult], out_dir: str | Path) -> dict[str, Any]:
+    """Write every report for a run into a folder, all named with the run's timestamp.
+
+    Writes the full results as JSON, the summary as CSV and Markdown (with failures,
+    forecast scores, tags and flaky tasks), per-task transcripts as JSONL, and an HTML
+    dashboard.
+
+    Args:
+        results: Task results from the run.
+        out_dir: The folder to write into; created if missing.
+
+    Returns:
+        The path of each file under `json`, `csv`, `md`, `transcripts` and `html`, plus
+        the summary rows under `rows`.
+    """
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")

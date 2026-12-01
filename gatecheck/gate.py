@@ -2,14 +2,26 @@
 
 import json
 from pathlib import Path
+from typing import Any
 
 from .report import summarize
+from .types import TaskResult
 
 
-def save_baseline(results, path):
-    """Persist per-(suite, model) pass_rate and mean_judge as the baseline.
+def save_baseline(
+    results: list[TaskResult], path: str | Path
+) -> dict[str, dict[str, float | None]]:
+    """Save a run's per-(suite, model) scores as the baseline to gate later runs against.
 
-    A (suite, model) that forecasts also keeps its mean Brier score.
+    Each (suite, model) keeps its pass rate and mean judge score; one that forecasts also
+    keeps its mean Brier score.
+
+    Args:
+        results: The run's task results.
+        path: The baseline JSON file to write. Parent folders are created.
+
+    Returns:
+        What was written: scores keyed by `suite::model`.
     """
     rows = summarize(results)
     path = Path(path)
@@ -24,18 +36,35 @@ def save_baseline(results, path):
     return snap
 
 
-def gate(results, baseline_path, tolerance=0.0, min_pass_rate=None, brier_tolerance=0.0):
-    """Return (ok, lines).
+def gate(
+    results: list[TaskResult],
+    baseline_path: str | Path,
+    tolerance: float = 0.0,
+    min_pass_rate: float | None = None,
+    brier_tolerance: float = 0.0,
+) -> tuple[bool, list[str]]:
+    """Check a run against the baseline and decide whether it passes.
 
-    Fails if any (suite, model) drops below an absolute `min_pass_rate`, or if
-    its pass_rate falls more than `tolerance` below the baseline. A (suite, model)
-    that forecasts also fails if its mean Brier score rises more than
-    `brier_tolerance` above the baseline's (a higher Brier score is worse).
-    Unknown keys (no baseline entry) are reported but never fail the gate.
+    A (suite, model) fails if its pass rate is below `min_pass_rate`, or more than
+    `tolerance` below the baseline's. One that forecasts also fails if its mean Brier
+    score is more than `brier_tolerance` above the baseline's (a higher Brier score is
+    worse). A (suite, model) with no baseline entry is reported but never fails the gate.
+
+    Args:
+        results: The run's task results.
+        baseline_path: The baseline JSON file. A missing file means no baseline.
+        tolerance: How far the pass rate may fall below the baseline before failing.
+        min_pass_rate: An absolute floor for every pass rate, or None for no floor.
+        brier_tolerance: How far a mean Brier score may rise above the baseline before
+            failing.
+
+    Returns:
+        Whether the gate passed, and one report line per check (`OK`, `FAIL`, `NEW` or
+        `SKIP`).
     """
     rows = summarize(results)
     path = Path(baseline_path)
-    baseline = json.loads(path.read_text()) if path.exists() else {}
+    baseline: dict[str, Any] = json.loads(path.read_text()) if path.exists() else {}
 
     ok = True
     lines = []

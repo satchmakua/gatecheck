@@ -1,7 +1,6 @@
 """`--record` and `--replay` on the command line: record once with a key, gate offline after."""
 
 import json
-import sys
 
 import httpx
 import pytest

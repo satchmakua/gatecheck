@@ -5,12 +5,12 @@ judge call to a current Claude model fails with a 400.
 """
 
 import pytest
+from test_e2e import StubServer, _anthropic_body, _bedrock_body
 
 from gatecheck.pricing import cost_usd
 from gatecheck.providers._claude import accepts_sampling
 from gatecheck.providers.anthropic import AnthropicProvider
 from gatecheck.providers.bedrock import BedrockProvider
-from test_e2e import StubServer, _anthropic_body, _bedrock_body
 
 
 @pytest.mark.parametrize("model", [

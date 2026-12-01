@@ -20,6 +20,12 @@ dependencies = [
 record = ['kinescope>=0.0.4; python_version >= "3.11"']
 dev = [
   "pytest>=7.0",
+  # The documentation and type checks CI runs.
+  "ruff>=0.17,<0.18",
+  "pydoclint>=0.12,<0.13",
+  "mypy>=2.4,<3",
+  "types-PyYAML",
+  "types-jsonschema",
   # The recording tests need Kinescope, which needs Python 3.11; they skip without it.
   'kinescope>=0.0.4; python_version >= "3.11"',
 ]
@@ -30,5 +36,35 @@ gatecheck = "gatecheck.cli:main"
 [tool.setuptools.packages.find]
 include = ["gatecheck*"]
 
+[tool.setuptools.package-data]
+gatecheck = ["py.typed"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "UP", "D"]
+ignore = ["D105", "D107"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["D", "E402"]  # importorskip comes before the imports it guards
+
+[tool.mypy]
+strict = true
+packages = ["gatecheck"]
+
+[[tool.mypy.overrides]]
+# Kinescope is optional and ships no type information.
+module = ["kinescope", "kinescope.*"]
+ignore_missing_imports = true
+
+[tool.pydoclint]
+style = "google"
+arg-type-hints-in-docstring = false
+check-return-types = false
+check-yield-types = false
+skip-checking-short-docstrings = false
+exclude = '\.git|\.venv|tests'

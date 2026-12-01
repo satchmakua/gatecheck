@@ -6,8 +6,8 @@ from unittest import mock
 
 import httpx
 import pytest
-
 import targets_for_tests as targets
+
 from gatecheck import api, cli, recording, set_client
 from gatecheck.pricing import cost_usd
 from gatecheck.providers.openai import OpenAIProvider
@@ -160,7 +160,7 @@ def test_cli_record_without_kinescope_explains_how_to_get_it(tmp_path, monkeypat
 def test_suite_files_are_read_as_utf8(tmp_path):
     (tmp_path / "app.yaml").write_bytes(
         "name: app\ntasks:\n  - id: t\n    prompt: Où est Zürich ?\n    graders: []\n"
-        .encode("utf-8")
+        .encode()
     )
     (suite,) = load_suites(tmp_path)
     assert suite.tasks[0].prompt == "Où est Zürich ?"

@@ -14,17 +14,37 @@ would need a cross-model pass and isn't supported here.
 """
 
 from collections import Counter
+from typing import Any
 
 from ..types import GradeResult
-from .llm_judge import _safe_json
+from .llm_judge import JudgeFn, _safe_json
 
 
-def grade_pairwise(output, spec, judge_fn=None, judge_fns=None, task_input=None, **kwargs):
-    """Pass if `output` is judged at least as good as `spec['reference']`.
+def grade_pairwise(
+    output: str,
+    spec: dict[str, Any],
+    judge_fn: JudgeFn | None = None,
+    judge_fns: list[JudgeFn] | None = None,
+    task_input: str | None = None,
+    **kwargs: Any,
+) -> GradeResult:
+    """Pass if the output is judged at least as good as the spec's reference answer.
 
-    `require`: "tie" (default) passes unless the output is judged *worse* than the
-    reference; "win" requires the output to be strictly preferred. With multiple
-    `judge_models`, each judge does the swap and their verdicts are majority-voted.
+    Each judge compares the two answers both ways round; with several judges their
+    verdicts are majority-voted.
+
+    Args:
+        output: The model's output.
+        spec: The grader spec: `reference` (the answer to beat), optional `criteria` for
+            the judge, and `require`: "tie" (the default) passes unless the output is
+            judged worse, "win" requires it to be strictly preferred.
+        judge_fn: A single judge model.
+        judge_fns: Several judge models; used instead of `judge_fn` when given.
+        task_input: The task's prompt, shown to the judge for context.
+        **kwargs: Grading context, unused here.
+
+    Returns:
+        The verdict, with each judge's call. Undecided when no judge is configured.
     """
     fns = list(judge_fns) if judge_fns else ([judge_fn] if judge_fn else [])
     if not fns:
@@ -33,7 +53,7 @@ def grade_pairwise(output, spec, judge_fn=None, judge_fns=None, task_input=None,
     criteria = spec.get("criteria", "which answer is more correct, complete, and helpful")
     context = f"TASK:\n{task_input}\n\n" if task_input else ""
 
-    def prompt_for(a, b):
+    def prompt_for(a: str, b: str) -> str:
         return (
             "Compare two answers to the same task. Judge which one better meets this "
             f"criterion: {criteria}.\n\n{context}"
@@ -41,7 +61,7 @@ def grade_pairwise(output, spec, judge_fn=None, judge_fns=None, task_input=None,
             'Reply with ONLY JSON: {"winner": "A" | "B" | "tie", "rationale": "<one sentence>"}.'
         )
 
-    def verdict_from(fn):
+    def verdict_from(fn: JudgeFn) -> str:
         # round 1: output in position A; round 2: swap -> output in position B
         r1 = _winner(fn(prompt_for(output, reference)))
         r2 = _winner(fn(prompt_for(reference, output)))
@@ -61,8 +81,15 @@ def grade_pairwise(output, spec, judge_fn=None, judge_fns=None, task_input=None,
     return GradeResult("pairwise", passed=passed, detail=detail)
 
 
-def _winner(text):
-    """Parse a judge reply into "A" / "B" / "tie" / None (unparseable)."""
+def _winner(text: str) -> str | None:
+    """Read which answer a judge's reply picked.
+
+    Args:
+        text: The judge's reply.
+
+    Returns:
+        "A", "B" or "tie", or None when the reply can't be read.
+    """
     parsed = _safe_json(text)
     if not parsed:
         return None
@@ -76,7 +103,15 @@ def _winner(text):
     return None
 
 
-def _majority(verdicts):
+def _majority(verdicts: list[str]) -> str:
+    """Combine judges' verdicts by plurality vote.
+
+    Args:
+        verdicts: One verdict per judge: "output", "reference" or "tie".
+
+    Returns:
+        The verdict with the most votes, or "tie" when no verdict has a strict plurality.
+    """
     votes = [v for v in verdicts if v]
     if not votes:
         return "tie"

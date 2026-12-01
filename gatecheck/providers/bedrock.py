@@ -15,6 +15,7 @@ import json
 import os
 import time
 from datetime import datetime, timezone
+from typing import Any
 from urllib.parse import quote, urlparse
 
 from .. import recording
@@ -26,21 +27,46 @@ from .base import Provider
 _SERVICE = "bedrock"
 
 
-def _sign(key, msg):
+def _sign(key: bytes, msg: str) -> bytes:
     return hmac.new(key, msg.encode(), hashlib.sha256).digest()
 
 
-def sigv4_headers(method, url, region, access_key, secret_key, body=b"",
-                  service=_SERVICE, amz_date=None, session_token=None,
-                  extra_headers=None):
-    """Return SigV4 auth headers (Authorization, X-Amz-Date, ...) for a request.
+def sigv4_headers(
+    method: str,
+    url: str,
+    region: str,
+    access_key: str,
+    secret_key: str,
+    body: bytes = b"",
+    service: str = _SERVICE,
+    amz_date: str | None = None,
+    session_token: str | None = None,
+    extra_headers: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Build the AWS Signature V4 headers for a request.
 
-    `amz_date` (YYYYMMDDTHHMMSSZ) is injectable for testing; it defaults to now
-    (UTC). The canonical URI is the path URI-encoded with quote(): for non-S3
-    services (Bedrock) AWS encodes the path a second time beyond the wire form,
-    so the caller sends a percent-encoded model id and this re-encodes it (the
-    '%' becomes '%25'), matching botocore. Query strings are assumed empty, which
-    holds for the Bedrock invoke endpoint.
+    The canonical URI is the path URI-encoded with `quote()`: for non-S3 services
+    (Bedrock) AWS encodes the path a second time beyond the wire form, so the caller sends
+    a percent-encoded model id and this re-encodes it (the '%' becomes '%25'), matching
+    botocore. Query strings are assumed empty, which holds for the Bedrock invoke
+    endpoint.
+
+    Args:
+        method: The HTTP method, such as "POST".
+        url: The full request URL, path already percent-encoded.
+        region: The AWS region, such as "us-east-1".
+        access_key: The AWS access key id.
+        secret_key: The AWS secret access key.
+        body: The exact bytes that will be sent.
+        service: The AWS service name to sign for.
+        amz_date: The signing time as `YYYYMMDDTHHMMSSZ`; defaults to now (UTC). Tests
+            pass a fixed one.
+        session_token: A temporary-credentials session token, if any.
+        extra_headers: More headers to sign; they must also be sent.
+
+    Returns:
+        `Authorization` and `X-Amz-Date`, plus `X-Amz-Security-Token` when a session
+        token is given.
     """
     parsed = urlparse(url)
     host = parsed.netloc
@@ -80,10 +106,25 @@ def sigv4_headers(method, url, region, access_key, secret_key, body=b"",
 
 
 class BedrockProvider(Provider):
+    """Calls Anthropic models through the Bedrock Runtime `invoke` endpoint.
+
+    Args:
+        base_url: The endpoint root; defaults to the region's Bedrock Runtime URL.
+        region: The AWS region; defaults to AWS_REGION, then AWS_DEFAULT_REGION, then
+            us-east-1.
+        timeout: Seconds before one HTTP attempt times out.
+        max_retries: Retries for transient failures.
+        version: The `anthropic_version` to put in the body.
+
+    Attributes:
+        name: The provider id, "bedrock".
+    """
+
     name = "bedrock"
 
-    def __init__(self, base_url=None, region=None, timeout=120, max_retries=3,
-                 version="bedrock-2023-05-31"):
+    def __init__(self, base_url: str | None = None, region: str | None = None,
+                 timeout: float = 120, max_retries: int = 3,
+                 version: str = "bedrock-2023-05-31") -> None:
         self.region = (region or os.environ.get("AWS_REGION")
                        or os.environ.get("AWS_DEFAULT_REGION") or "us-east-1")
         self.base_url = (base_url
@@ -95,10 +136,37 @@ class BedrockProvider(Provider):
         self.secret_key = os.environ.get("AWS_SECRET_ACCESS_KEY")
         self.session_token = os.environ.get("AWS_SESSION_TOKEN")
 
-    def available(self):
+    def available(self) -> bool:
+        """Report whether AWS credentials are set.
+
+        Returns:
+            True when both the access key and the secret key are present.
+        """
         return bool(self.access_key and self.secret_key)
 
-    def complete(self, model, messages, options=None):
+    def complete(
+        self,
+        model: str,
+        messages: list[dict[str, str]],
+        options: dict[str, Any] | None = None,
+    ) -> Completion:
+        """Send messages to a Claude model on Bedrock.
+
+        The body is serialized once and those exact bytes are both signed and sent, since
+        re-serializing would change the payload hash and invalidate the signature.
+
+        Args:
+            model: The Bedrock model id, such as `anthropic.claude-haiku-4-5` (an
+                inference-profile prefix like `us.` is fine).
+            messages: Chat messages, each with a `role` and `content`.
+            options: `max_tokens` (default 1024) and `temperature` are used.
+
+        Returns:
+            The response, with the text blocks joined.
+
+        Raises:
+            RuntimeError: If the AWS credentials are not set (and no replay is running).
+        """
         access_key = self.access_key or recording.placeholder_key()
         secret_key = self.secret_key or recording.placeholder_key()
         if not (access_key and secret_key):
@@ -113,7 +181,7 @@ class BedrockProvider(Provider):
                 system = m["content"]
             else:
                 conversation.append({"role": m["role"], "content": m["content"]})
-        body = {
+        body: dict[str, Any] = {
             "anthropic_version": self.version,
             "messages": conversation,
             "max_tokens": (options or {}).get("max_tokens", 1024),

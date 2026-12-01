@@ -11,6 +11,8 @@ deterministic client errors (a bad request, a missing key) fail fast.
 """
 
 import time
+from collections.abc import Callable
+from typing import Any, cast
 
 import httpx
 
@@ -22,41 +24,78 @@ RETRY_STATUSES = frozenset({429, 500, 502, 503, 504, 529})
 RETRY_ERRORS = (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError,
                 httpx.ProxyError)
 
-_client = None
+_client: httpx.Client | None = None
 
 
-def get_client():
-    """The httpx client every provider sends through, created on first use."""
+def get_client() -> httpx.Client:
+    """Return the httpx client every provider sends through, creating it on first use.
+
+    Returns:
+        The shared client.
+    """
     global _client
     if _client is None:
         _client = httpx.Client()
     return _client
 
 
-def set_client(client):
-    """Send every provider call through `client`; `None` restores the default client."""
+def set_client(client: httpx.Client | None) -> None:
+    """Send every provider call through `client` from now on.
+
+    Args:
+        client: The client to use, or None to go back to a default client.
+    """
     global _client
     _client = client
 
 
-def _retry_after_seconds(resp):
-    """Seconds to wait per a numeric Retry-After header, or None if absent."""
+def _retry_after_seconds(resp: httpx.Response) -> float | None:
+    """Read a numeric Retry-After header.
+
+    Args:
+        resp: The response to read.
+
+    Returns:
+        The seconds to wait, or None if the header is absent or not a number.
+    """
     value = resp.headers.get("Retry-After", "")
     return float(value) if value.strip().isdigit() else None
 
 
-def post_with_retries(url, *, max_retries=3, base_delay=0.5, max_delay=8.0,
-                      sleep=time.sleep, **kwargs):
-    """POST `url` through the shared client, retrying transient failures with backoff.
+def post_with_retries(
+    url: str,
+    *,
+    max_retries: int = 3,
+    base_delay: float = 0.5,
+    max_delay: float = 8.0,
+    sleep: Callable[[float], None] = time.sleep,
+    **kwargs: Any,
+) -> httpx.Response:
+    """POST through the shared client, retrying transient failures with backoff.
 
-    `kwargs` go to `httpx.Client.post` unchanged (`json=`, `content=`, `headers=`,
-    `timeout=`). Retries on the transport errors in RETRY_ERRORS (timeouts, failed or
-    dropped connections) and the status codes in RETRY_STATUSES, up to `max_retries` times.
-    A numeric Retry-After header overrides the computed backoff for that attempt. A 2xx
-    response is returned; a non-retryable status raises `httpx.HTTPStatusError`
-    immediately. If every attempt fails, the last error is raised.
-    """
-    last_exc = None
+    Retries the transport errors in `RETRY_ERRORS` (timeouts, failed or dropped
+    connections) and the status codes in `RETRY_STATUSES`. The delay doubles each attempt
+    from `base_delay`; a numeric Retry-After header overrides it for that attempt. Every
+    delay is capped at `max_delay`.
+
+    Args:
+        url: The URL to POST to.
+        max_retries: Retries after the first attempt.
+        base_delay: Seconds before the first retry.
+        max_delay: The most any single wait can be, Retry-After included.
+        sleep: The function that waits; tests pass a fake.
+        **kwargs: Passed to `httpx.Client.post` unchanged (`json=`, `content=`,
+            `headers=`, `timeout=`).
+
+    Returns:
+        The first 2xx response.
+
+    Raises:
+        httpx.HTTPStatusError: At once for a status that isn't worth retrying, or for the
+            last retryable status once every attempt has failed.
+        httpx.TransportError: The last transport error, once every attempt has failed.
+    """  # noqa: DOC503 (the error raised at the end is always one of these)
+    last_exc: Exception | None = None
     for attempt in range(max_retries + 1):
         delay = None
         try:
@@ -78,4 +117,5 @@ def post_with_retries(url, *, max_retries=3, base_delay=0.5, max_delay=8.0,
             delay = base_delay * (2 ** attempt)
         sleep(min(max_delay, delay))  # clamp backoff AND an untrusted Retry-After
 
-    raise last_exc
+    # At least one attempt always runs, so there is always an error to raise here.
+    raise cast(Exception, last_exc)

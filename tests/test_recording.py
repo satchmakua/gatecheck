@@ -1,7 +1,6 @@
 """Record the model calls an application makes during a run, and replay them offline."""
 
 import json
-import sys
 
 import httpx
 import pytest
@@ -9,6 +8,7 @@ import pytest
 kinescope = pytest.importorskip("kinescope", minversion="0.0.4")
 
 import targets_for_tests as targets  # noqa: E402
+
 from gatecheck import api, recording, set_client  # noqa: E402
 from gatecheck.pricing import cost_usd  # noqa: E402
 from gatecheck.providers.openai import OpenAIProvider  # noqa: E402

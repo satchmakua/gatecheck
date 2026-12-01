@@ -11,11 +11,28 @@ is code: only run suites you trust.
 import os
 import subprocess
 import tempfile
+from typing import Any
 
 from ..types import GradeResult
 
 
-def grade_command(output, spec, **kwargs):
+def grade_command(output: str, spec: dict[str, Any], **kwargs: Any) -> GradeResult:
+    """Run a command on the output and pass when it exits 0.
+
+    Args:
+        output: The model's output.
+        spec: The grader spec: `command` (a shell string, or a list run without a shell),
+            optional `timeout` in seconds (default 60), and optional `suffix` for the
+            temporary file's name (default `.txt`).
+        **kwargs: Grading context, unused here.
+
+    Returns:
+        The verdict, with the exit code and the end of what the command printed. A command
+        that times out fails.
+
+    Raises:
+        ValueError: If the spec has no `command`.
+    """
     command = spec.get("command")
     if not command:
         raise ValueError("a command grader needs a `command`")

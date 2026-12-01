@@ -22,19 +22,34 @@ import os
 import sys
 import threading
 import time
+from collections.abc import Awaitable, Callable
 from functools import reduce
+from typing import Any, TypeVar, cast
 
 from .. import recording
 from ..pricing import cost_usd
-from ..types import Completion
+from ..types import Completion, Task
 from .base import Provider
 
+_T = TypeVar("_T")
 
-def resolve(target):
+
+def resolve(target: str) -> Callable[..., Any]:
     """Turn `module.path:function` into the callable it names.
 
     Modules are looked up in the working directory as well as among installed packages, so
     `gatecheck run` works from a project folder without installing the project.
+
+    Args:
+        target: The target, `module.path:function`. The function part may be dotted to
+            reach a method or nested attribute.
+
+    Returns:
+        The callable.
+
+    Raises:
+        ValueError: If the target isn't `module:function`, the module can't be imported,
+            or it has no such callable.
     """
     module_name, sep, func_name = target.partition(":")
     if not sep or not module_name or not func_name:
@@ -55,22 +70,28 @@ def resolve(target):
         func = None
     if not callable(func):
         raise ValueError(f"python target: module {module_name!r} has no function {func_name!r}")
-    return func
+    return cast(Callable[..., Any], func)
 
 
-async def _await(awaitable):
+async def _await(awaitable: Awaitable[_T]) -> _T:
     return await awaitable
 
 
-_loop = None
+_loop: asyncio.AbstractEventLoop | None = None
 _loop_lock = threading.Lock()
 
 
-def _run_async(awaitable):
+def _run_async(awaitable: Awaitable[_T]) -> _T:
     """Run an awaitable on the one event loop every async target shares.
 
     The loop lives on its own thread for the life of the process. A fresh loop per task
     (asyncio.run) would close under the clients an application keeps between calls.
+
+    Args:
+        awaitable: What the target returned.
+
+    Returns:
+        The awaitable's result.
     """
     global _loop
     with _loop_lock:
@@ -82,24 +103,78 @@ def _run_async(awaitable):
 
 
 class PythonProvider(Provider):
-    name = "python"
+    """Calls a Python function in place of a model.
 
-    # The function is the thing under test and its code changes between runs, which a
-    # cache keyed on (model id, prompt) can't see. Never answer for it from the cache.
+    Attributes:
+        name: The provider id, "python".
+        cacheable: Always False. The function is the thing under test and its code changes
+            between runs, which a cache keyed on (model id, prompt) can't see, so it is
+            never answered from the cache.
+    """
+
+    name = "python"
     cacheable = False
 
-    def complete(self, model, messages, options=None):
-        """For `gatecheck.complete("python:...")`: the function gets the user message."""
+    def complete(
+        self,
+        model: str,
+        messages: list[dict[str, str]],
+        options: dict[str, Any] | None = None,
+    ) -> Completion:
+        """Call the function with the last user message, for `gatecheck.complete()`.
+
+        Args:
+            model: The target, `module.path:function`.
+            messages: Chat messages; the last user message is the input and the system
+                message, if any, is passed as `system`.
+            options: Unused.
+
+        Returns:
+            The function's answer as a completion.
+        """
         system = next((m["content"] for m in messages if m["role"] == "system"), None)
         user = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "")
         return self._call(model, user, system)
 
-    def complete_task(self, task, model, messages, options=None):
-        """For a suite run: the function gets the task's input, structured or not."""
+    def complete_task(
+        self,
+        task: Task,
+        model: str,
+        messages: list[dict[str, str]],
+        options: dict[str, Any] | None = None,
+    ) -> Completion:
+        """Call the function with a task's input, structured or not, for a suite run.
+
+        Args:
+            task: The task; its `input` is passed when it has one, otherwise its prompt.
+            model: The target, `module.path:function`.
+            messages: Unused; the task carries what the function needs.
+            options: Unused.
+
+        Returns:
+            The function's answer as a completion.
+        """
         value = task.input if task.input is not None else task.prompt
         return self._call(model, value, task.system)
 
-    def _call(self, target, value, system):
+    def _call(self, target: str, value: Any, system: str | None) -> Completion:
+        """Resolve the target, call it, and turn its answer into a completion.
+
+        Args:
+            target: The target, `module.path:function`.
+            value: The argument to call it with.
+            system: The system prompt, passed only if the function has a `system`
+                parameter.
+
+        Returns:
+            The answer. A `Completion` is kept as it is, a string becomes its text, and
+            anything else is serialized to JSON. While a run is recorded, the model calls
+            the function made are its token usage and cost.
+
+        Raises:
+            RuntimeError: If the function calls `sys.exit()`, which would otherwise end the
+                whole run.
+        """
         func = resolve(target)
         kwargs = {}
         try:
@@ -136,7 +211,7 @@ class PythonProvider(Provider):
         if comp.cost_usd is None:
             if mark is not None:
                 # Recording: the calls the function made are what it used, all of them.
-                usage = rec.usage_since(mark)
+                usage = cast(recording.Recording, rec).usage_since(mark)
                 comp.prompt_tokens = usage.prompt_tokens
                 comp.completion_tokens = usage.completion_tokens
                 comp.cost_usd = usage.cost_usd
