@@ -130,11 +130,20 @@ store-chatbot checker, become the first hosts.
   beside the one under test.
 - [ ] **G4 — Sooth's scoreboard.** Sooth's backtest on resolved Metaculus questions, its
   combiner gate and its live track record all run through gatecheck.
-  **Test:** Sooth's README reports its score from gatecheck runs.
+  **Test:** Sooth's README reports its score from gatecheck runs, and this README's "In
+  real use" section reports it beside Countercheck's.
 - [ ] **G5 — Countercheck's grader and change alerts.** A suite of real labeled store
   answers gates every change to Countercheck's grader. Its weekly re-runs use
   `gatecheck gate` as the change alert; per-task change reporting gets added here if the
   gate can't express it yet.
   **Test:** a planted change in a stored check is flagged.
-- [ ] **G6 — Real suites in the README.** Replace the 19 bundled tasks as the headline
+- [x] **G6 — Real suites in the README.** Replace the 19 bundled tasks as the headline
   with the Sooth and Countercheck results.
+  *Done 2026-12-02.* The README now opens with "In real use": Countercheck's grader gate
+  (92 hand-decided answers in two suites, replayed offline) and the change it measured
+  (findings flagged went from 8 of 22 to 20 of 22 with the rebuilt rule, on the same
+  recording), then WyrdBench's `command`-graded run on four models. The bundled suites come
+  after it. Both Countercheck numbers were replayed from its committed gate on 2026-12-02
+  with gatecheck 0.4.0, no key and no divergences: 0.909 and 0.971 with the rebuilt rule,
+  0.364 and 0.957 with the one before it. Sooth's backtest hasn't run yet, so its score
+  moves to G4.
