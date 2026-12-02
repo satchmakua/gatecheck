@@ -39,4 +39,4 @@ def test_top_level_exports():
     from gatecheck import Completion as C  # noqa: F401
 
     assert C is Completion
-    assert gatecheck.__version__ == "0.3.0"
+    assert gatecheck.__version__ == "0.4.0"

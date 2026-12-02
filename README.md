@@ -226,7 +226,7 @@ The limits:
 
 ## Score forecasts
 
-*New on `main`, in the next release.* The `probability` grader scores a forecast of a
+*New in 0.4.0.* The `probability` grader scores a forecast of a
 yes/no question once its outcome is known, so a suite of resolved questions measures how
 good a forecaster is.
 
