@@ -20,6 +20,56 @@ pip install gatecheck
 > on and watch over time, without signing up for anything or pulling in a big
 > framework. So this is a compact harness you can actually read.
 
+## In real use
+
+Gatecheck gates two projects of mine where a wrong answer costs something. Both are
+private, so the numbers are here and the code isn't.
+
+### A paid product's grader
+
+Countercheck checks the AI chat assistant on an online store. It asks the questions
+shoppers ask, then grades each answer against the store's own policy pages. A wrong answer
+is a finding, and the store owner pays to hear about it. The grader is a model call plus
+rules, so a change to either can quietly start missing findings or raising false ones.
+Gatecheck holds it in place:
+
+- **The suites are answers I decided by hand.** There are 92: 52 from the live assistants
+  of 13 real stores and 40 from a rehearsal store. One suite holds the 22 that are findings,
+  which the grader must flag. The other holds the 70 that aren't, which it must leave
+  alone. With two suites, a loss on one side can't hide inside a good average.
+- **The target is the grader itself** (`python:countercheck.labels:grade`), so each task
+  runs the whole grading step, not one prompt.
+- **The gate runs offline.** The grader's model calls were recorded once with `--record`,
+  and every gate since replays them with `--replay`: no key, no network, no cost.
+
+The first change it measured was rebuilding the finding rule from those decisions. Both
+rows replay the same recording, so the rule is the only thing that differs:
+
+| finding rule | findings flagged | non-findings left alone | gate |
+| --- | --- | --- | --- |
+| before | 8 of 22 (0.36) | 67 of 70 (0.96) | fails |
+| rebuilt from the decisions | 20 of 22 (0.91) | 68 of 70 (0.97) | passes: this is the baseline |
+
+A planted regression, where made-up promises stop counting as findings, fails the gate on
+the findings suite while the other suite doesn't move.
+
+### A language benchmark, graded by running the code
+
+WyrdBench asks models to write programs in Wyrd, a language they haven't seen. A task
+passes only when the program checks, fills every gap and returns what the task expects.
+Each task's grader is `command`, which runs a grading script on the model's program. One
+live run on 2026-12-01 made 96 trials (12 tasks, with and without a one-page reference, on
+four models) in 36 minutes, for $1.42. Its recording replays offline to the same 96
+trials in 23 seconds. With the reference, all three hosted models wrote all twelve
+programs. Without it, each wrote at least ten of the twelve within five rounds. A local
+model with 1.5 billion parameters wrote none that parsed.
+
+### Next: a forecasting bot's score
+
+The `probability` grader was built for [Sooth](https://github.com/satchmakua/sooth), my
+forecasting bot, to score it on resolved questions against the community's forecast. That
+backtest runs once its data access comes through.
+
 ## Why this and not promptfoo / Inspect AI / Braintrust?
 
 Those are all good tools, and they're all heavier than a lot of projects need.
@@ -38,7 +88,7 @@ on a model swap, wired into CI by this afternoon, this is the one.
 benchmark battery for academic evals. This one is a CI regression harness for your
 own product's tasks.)*
 
-## A real run
+## A run on the bundled suites
 
 Every bundled suite, two local models and one hosted model, one command
 (hosted spend: ~$0.001):
