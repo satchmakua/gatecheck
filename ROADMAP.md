@@ -122,7 +122,7 @@ store-chatbot checker, become the first hosts.
   on a score regression beyond a tolerance. `command` runs a command on the output and
   passes on exit 0 (for WyrdBench and C-to-Rust checks).
   **Test:** both have tests, and Brier matches a hand computation on five cases.
-  *Done 2026-11-29 (unreleased, on `main`).* 50 new tests: Brier and log score match
+  *Done 2026-11-29, released as 0.4.0 on 2026-12-02.* 50 new tests: Brier and log score match
   five forecasts worked by hand, the report's means and intervals come out the same on
   every run, the gate fails a Brier rise beyond `--brier-tolerance`, and a suite runs end
   to end through a `python:` target into the Markdown, HTML and CSV reports. The

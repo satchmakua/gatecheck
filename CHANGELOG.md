@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 (2026-12-02)
 
 - **The `probability` grader scores forecasts.** It reads a probability from the output (a
   number, a percentage, JSON with a `probability` field, or a `Probability: 58%` line) and
